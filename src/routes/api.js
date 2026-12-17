@@ -10,6 +10,7 @@ const {
 } = require('../utils/crypto');
 const { SESSION_COOKIE, getAuthenticatedUser, canAccessManagerEntity } = require('../middleware/auth');
 const { nowLocalIso, ingestInboundLead, mergeLeadIntoClient, convertLeadToDeal } = require('../services/leadIngestion');
+const { saveWebsiteLeadToSupabase, listWebsiteLeadsFromSupabase } = require('../services/supabase');
 
 const SECRET_KEYS = ['access_token', 'app_secret', 'bot_token', 'api_key'];
 
@@ -138,9 +139,24 @@ function createApiHandler(db) {
 
         db.prepare('UPDATE integrations SET last_event_at = ? WHERE provider = ?').run(nowLocalIso(), 'website');
 
+        let supabaseSaved = false;
+        let supabaseId = null;
+        try {
+          const sbRes = await saveWebsiteLeadToSupabase(body);
+          supabaseSaved = sbRes.saved;
+          supabaseId = sbRes.row?.id || null;
+          if (supabaseId) {
+            db.prepare('UPDATE leads SET external_id = ? WHERE id = ?').run(`sb_${supabaseId}`, result.lead.id);
+          }
+        } catch (sbErr) {
+          console.error('Supabase sync error:', sbErr.message);
+        }
+
         return sendJson(res, 201, {
           ok: true,
           lead_id: result.lead.id,
+          supabase_saved: supabaseSaved,
+          supabase_id: supabaseId,
           is_duplicate: Boolean(result.lead.is_duplicate),
           message: result.lead.is_duplicate
             ? 'Заявка принята и привязана к проверке дубликата в CRM'
@@ -259,11 +275,13 @@ function createApiHandler(db) {
 
       // --- DASHBOARD ---
       if (pathname === '/api/dashboard' && method === 'GET') {
+        await syncSupabaseWebsiteLeads(db);
         return sendJson(res, 200, buildDashboardData(db, user));
       }
 
       // --- LEADS ---
       if (pathname === '/api/leads' && method === 'GET') {
+        await syncSupabaseWebsiteLeads(db);
         return sendJson(res, 200, { leads: listLeads(db, user, urlObj.searchParams) });
       }
 
@@ -1268,6 +1286,33 @@ function buildAnalyticsData(db, user) {
   `).all(nowLocalIso().slice(0, 16), ...mParam);
 
   return { funnel, by_channel: byChannel, by_body_type: byBodyType, by_financing: byFinancing, loss_reasons: lossReasons, managers };
+}
+
+async function syncSupabaseWebsiteLeads(db) {
+  try {
+    const rows = await listWebsiteLeadsFromSupabase(50);
+    if (!rows.length) return;
+    for (const row of rows) {
+      const extId = `sb_${row.id}`;
+      const exists = db.prepare('SELECT id FROM leads WHERE external_id = ? LIMIT 1').get(extId);
+      if (exists) continue;
+      ingestInboundLead(db, {
+        channel: 'Сайт',
+        external_id: extId,
+        contact_name: row.contact_name,
+        phone: row.phone,
+        whatsapp: row.phone,
+        car_interest: row.car_interest || '',
+        body_type: row.body_type || 'Седан',
+        car_condition: row.car_condition || 'Любой',
+        down_payment_type: row.down_payment_type || 'Без ПВ',
+        credit_history_note: row.credit_history_note || '',
+        message: row.message || ''
+      }, { autoAssign: true, autoCreateClient: true });
+    }
+  } catch (err) {
+    console.error('Supabase sync read error:', err.message);
+  }
 }
 
 module.exports = { createApiHandler };
