@@ -99,13 +99,24 @@ test('Monochrome CSS has no orange or bright accent colors and HTML pages serve 
     const rootRes = await request(app.server, '/');
     assert.equal(rootRes.status, 200);
     assert.match(rootRes.text, /DAS AVTO\.KZ/);
+    assert.match(rootRes.text, /name="robots" content="noindex, nofollow"/);
 
     const applyRes = await request(app.server, '/apply');
     assert.equal(applyRes.status, 200);
     assert.match(applyRes.text, /public-lead-form/);
+    assert.match(applyRes.text, /rel="canonical" href="https:\/\/dasavto-gamma\.vercel\.app\/apply"/);
+    assert.match(applyRes.text, /application\/ld\+json/);
     assert.ok(applyRes.text.includes('https://www.tiktok.com/@dasavto01?_r=1&_t=ZS-9CJ5iC4qxd8'));
     assert.ok(applyRes.text.includes('https://www.instagram.com/dasavto_astana?fqnt=Nno0aWtucXIzY205'));
     assert.ok(applyRes.text.includes('https://wa.me/77769999283'));
+
+    const robotsRes = await request(app.server, '/robots.txt');
+    assert.equal(robotsRes.status, 200);
+    assert.match(robotsRes.text, /Sitemap: https:\/\/dasavto-gamma\.vercel\.app\/sitemap\.xml/);
+
+    const sitemapRes = await request(app.server, '/sitemap.xml');
+    assert.equal(sitemapRes.status, 200);
+    assert.match(sitemapRes.text, /https:\/\/dasavto-gamma\.vercel\.app\/apply/);
   } finally {
     await app.close();
   }
