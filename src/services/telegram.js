@@ -1,3 +1,5 @@
+const { normalizePhone } = require('../utils/crypto');
+
 /**
  * Telegram Bot API notification sender for new CRM / website leads.
  */
@@ -9,6 +11,12 @@ function escapeTelegramHtml(text) {
     .replace(/>/g, '&gt;');
 }
 
+function buildWhatsAppLink(phone) {
+  const digits = normalizePhone(phone);
+  if (!digits || digits.length < 10) return null;
+  return `https://wa.me/${digits}`;
+}
+
 function getTelegramConfig() {
   const token = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
   const chatId = (process.env.TELEGRAM_CHAT_ID || '').trim();
@@ -16,16 +24,17 @@ function getTelegramConfig() {
   return { token, chatId };
 }
 
-async function sendTelegramLeadNotification(leadPayload, meta = {}) {
-  const cfg = getTelegramConfig();
-  if (!cfg) return { sent: false, reason: 'not_configured' };
+function buildTelegramMessagePayload(leadPayload, meta = {}) {
+  const phoneRaw = String(leadPayload.phone || '').trim();
+  const waUrl = buildWhatsAppLink(phoneRaw);
 
   const lines = [
     `<b>Новая заявка — DAS AVTO.KZ</b>`,
     meta.is_duplicate ? `<b>Статус:</b> Повторное обращение (дубль #${meta.lead_id})` : `<b>Заявка:</b> #${meta.lead_id || '—'}`,
     `<b>Канал:</b> ${escapeTelegramHtml(leadPayload.channel || 'Сайт')}`,
     `<b>Имя:</b> ${escapeTelegramHtml(leadPayload.contact_name || leadPayload.name || 'Не указано')}`,
-    `<b>Телефон:</b> ${escapeTelegramHtml(leadPayload.phone || 'Не указан')}`,
+    `<b>Телефон:</b> ${escapeTelegramHtml(phoneRaw || 'Не указан')}`,
+    waUrl ? `<b>WhatsApp:</b> <a href="${waUrl}">${waUrl}</a>` : null,
     leadPayload.car_interest ? `<b>Авто:</b> ${escapeTelegramHtml(leadPayload.car_interest)}` : null,
     leadPayload.body_type ? `<b>Кузов:</b> ${escapeTelegramHtml(leadPayload.body_type)} (${escapeTelegramHtml(leadPayload.car_condition || 'Любой')})` : null,
     leadPayload.down_payment_type ? `<b>ПВ:</b> ${escapeTelegramHtml(leadPayload.down_payment_type)}` : null,
@@ -33,14 +42,33 @@ async function sendTelegramLeadNotification(leadPayload, meta = {}) {
     leadPayload.message ? `<b>Комментарий:</b> ${escapeTelegramHtml(leadPayload.message)}` : null
   ].filter(Boolean);
 
+  const body = {
+    text: lines.join('\n'),
+    parse_mode: 'HTML',
+    disable_web_page_preview: true
+  };
+
+  if (waUrl) {
+    body.reply_markup = {
+      inline_keyboard: [[{ text: 'Написать в WhatsApp', url: waUrl }]]
+    };
+  }
+
+  return body;
+}
+
+async function sendTelegramLeadNotification(leadPayload, meta = {}) {
+  const cfg = getTelegramConfig();
+  if (!cfg) return { sent: false, reason: 'not_configured' };
+
+  const payload = buildTelegramMessagePayload(leadPayload, meta);
+
   const res = await fetch(`https://api.telegram.org/bot${cfg.token}/sendMessage`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       chat_id: cfg.chatId,
-      text: lines.join('\n'),
-      parse_mode: 'HTML',
-      disable_web_page_preview: true
+      ...payload
     })
   });
 
@@ -53,6 +81,8 @@ async function sendTelegramLeadNotification(leadPayload, meta = {}) {
 }
 
 module.exports = {
+  buildWhatsAppLink,
+  buildTelegramMessagePayload,
   getTelegramConfig,
   sendTelegramLeadNotification
 };

@@ -5,6 +5,7 @@ const path = require('node:path');
 const os = require('node:os');
 const { PassThrough } = require('node:stream');
 const { createAppServer } = require('../server');
+const { buildWhatsAppLink, buildTelegramMessagePayload } = require('../src/services/telegram');
 
 async function startTestApp() {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'dasavto-test-'));
@@ -282,6 +283,17 @@ test('Public form, webhooks, duplicate phone detection, and atomic merge preserv
     });
     assert.equal(tgRes.status, 200);
     assert.ok(tgRes.json.lead_id);
+
+    // 7. Verify Telegram message builder includes wa.me link & inline button
+    assert.equal(buildWhatsAppLink('8776-9999-283'), 'https://wa.me/77769999283');
+    assert.equal(buildWhatsAppLink('123'), null);
+    const tgPayload = buildTelegramMessagePayload({
+      channel: 'Сайт',
+      contact_name: 'Тест',
+      phone: '87769999283'
+    }, { lead_id: 42 });
+    assert.match(tgPayload.text, /https:\/\/wa\.me\/77769999283/);
+    assert.equal(tgPayload.reply_markup.inline_keyboard[0][0].url, 'https://wa.me/77769999283');
   } finally {
     await app.close();
   }
