@@ -831,6 +831,65 @@ table.crm-table tbody tr:hover {
   display: none !important;
 }
 
+/* Social links & Mobile brand banner */
+.social-link {
+  color: var(--text-primary);
+  border-bottom: 1px solid rgba(255, 255, 255, 0.35);
+  transition: border-color 0.15s ease, opacity 0.15s ease;
+}
+
+.social-link:hover {
+  border-bottom-color: var(--text-primary);
+}
+
+.social-btn-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.mobile-brand-banner {
+  display: none;
+  padding: 14px;
+  margin-bottom: 20px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-root);
+}
+
+.sidebar-social-row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 10px 16px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.sidebar-backdrop {
+  display: none;
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.68);
+  z-index: 35;
+}
+
+.sidebar-backdrop.open {
+  display: block;
+}
+
+.topbar-brand-info {
+  font-size: 12px;
+  color: var(--text-muted);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.table-wrap {
+  -webkit-overflow-scrolling: touch;
+}
+
 /* Responsive Mobile */
 @media (max-width: 980px) {
   .login-shell {
@@ -838,6 +897,13 @@ table.crm-table tbody tr:hover {
   }
   .login-hero {
     display: none;
+  }
+  .mobile-brand-banner {
+    display: block;
+  }
+  .login-panel {
+    padding: 24px 18px;
+    justify-content: flex-start;
   }
   .grid-asymmetric, .grid-2, .grid-3 {
     grid-template-columns: 1fr;
@@ -858,6 +924,86 @@ table.crm-table tbody tr:hover {
     padding: 16px;
   }
   .topbar {
-    padding: 0 16px;
+    padding: 0 14px;
+    gap: 8px;
+  }
+  .topbar-social-btn {
+    display: none;
+  }
+  .kanban-board {
+    grid-template-columns: repeat(7, minmax(82vw, 1fr));
+    scroll-snap-type: x mandatory;
+  }
+  .kanban-col {
+    scroll-snap-align: start;
+    min-height: 360px;
+  }
+}
+
+@media (max-width: 640px) {
+  .page-title {
+    font-size: 20px;
+  }
+  .kpi-big {
+    font-size: 30px;
+  }
+  .kpi-med {
+    font-size: 22px;
+  }
+  .card {
+    padding: 14px;
+  }
+  .topbar-company {
+    display: none;
+  }
+  .notif-label {
+    display: none;
+  }
+  .toolbar .input,
+  .toolbar .select {
+    max-width: 100%;
+    width: 100%;
+  }
+  .tabs {
+    display: flex;
+    flex-wrap: wrap;
+    width: 100%;
+  }
+  .tab-btn {
+    flex: 1 1 auto;
+    text-align: center;
+    padding: 7px 10px;
+  }
+  table.crm-table th,
+  table.crm-table td {
+    padding: 10px 10px;
+    font-size: 13px;
+  }
+  .cal-head-cell {
+    padding: 6px 4px;
+    font-size: 10px;
+    text-align: center;
+  }
+  .cal-cell {
+    min-height: 60px;
+    padding: 5px;
+  }
+  .drawer {
+    max-width: 100%;
+  }
+  .modal {
+    max-height: 92dvh;
+  }
+  .drawer-head, .modal-head,
+  .drawer-body, .modal-body {
+    padding: 14px 16px;
+  }
+  .input, .select, .textarea {
+    font-size: 16px;
+  }
+  .social-btn-row .btn {
+    flex: 1 1 calc(33% - 6px);
+    text-align: center;
+    padding: 8px 10px;
   }
 }

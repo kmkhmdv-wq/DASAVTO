@@ -1,4 +1,4 @@
-import { api, escapeHtml, formatMoney, formatDateTime } from '../api.js';
+import { api, escapeHtml, formatMoney, formatDateTime, SOCIAL_LINKS } from '../api.js';
 import { icon } from '../icons.js';
 
 export async function renderDashboard(container, ctx) {
@@ -16,6 +16,9 @@ export async function renderDashboard(container, ctx) {
         <button class="btn btn-primary" id="dash-new-lead">${icon('plus', 15)} Новая заявка</button>
         <button class="btn btn-secondary" id="dash-new-task">${icon('checkSquare', 15)} Поставить задачу</button>
         <a class="btn btn-ghost" href="/apply" target="_blank">${icon('external', 15)} Форма сайта</a>
+        <a class="btn btn-ghost" href="${SOCIAL_LINKS.whatsapp}" target="_blank" rel="noopener noreferrer">WhatsApp</a>
+        <a class="btn btn-ghost" href="${SOCIAL_LINKS.instagram}" target="_blank" rel="noopener noreferrer">Instagram</a>
+        <a class="btn btn-ghost" href="${SOCIAL_LINKS.tiktok}" target="_blank" rel="noopener noreferrer">TikTok</a>
       </div>
     </div>
 

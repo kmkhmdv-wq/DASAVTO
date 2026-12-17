@@ -93,6 +93,7 @@ test('Monochrome CSS has no orange or bright accent colors and HTML pages serve 
   try {
     const css = fs.readFileSync(path.join(__dirname, '..', 'public', 'css', 'styles.css'), 'utf8');
     assert.equal(css.toLowerCase().includes('#f47920'), false, 'Orange accent must not be present');
+    assert.match(css, /@media \(max-width: 640px\)/);
 
     const rootRes = await request(app.server, '/');
     assert.equal(rootRes.status, 200);
@@ -101,6 +102,9 @@ test('Monochrome CSS has no orange or bright accent colors and HTML pages serve 
     const applyRes = await request(app.server, '/apply');
     assert.equal(applyRes.status, 200);
     assert.match(applyRes.text, /public-lead-form/);
+    assert.ok(applyRes.text.includes('https://www.tiktok.com/@dasavto01?_r=1&_t=ZS-9CJ5iC4qxd8'));
+    assert.ok(applyRes.text.includes('https://www.instagram.com/dasavto_astana?fqnt=Nno0aWtucXIzY205'));
+    assert.ok(applyRes.text.includes('https://wa.me/77769999283'));
   } finally {
     await app.close();
   }

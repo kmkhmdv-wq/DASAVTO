@@ -1,3 +1,17 @@
+export const SOCIAL_LINKS = {
+  whatsapp: 'https://wa.me/77769999283',
+  whatsappDisplay: '8776-9999-283',
+  instagram: 'https://www.instagram.com/dasavto_astana?fqnt=Nno0aWtucXIzY205',
+  tiktok: 'https://www.tiktok.com/@dasavto01?_r=1&_t=ZS-9CJ5iC4qxd8'
+};
+
+export function buildWhatsAppUrl(phone) {
+  let digits = String(phone || '').replace(/\D+/g, '');
+  if (!digits) return SOCIAL_LINKS.whatsapp;
+  if (digits.length === 11 && digits.startsWith('8')) digits = '7' + digits.slice(1);
+  return `https://wa.me/${digits}`;
+}
+
 export async function api(path, options = {}) {
   const headers = { ...(options.headers || {}) };
   let body = options.body;

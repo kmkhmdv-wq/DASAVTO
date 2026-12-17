@@ -1,4 +1,4 @@
-import { api, escapeHtml, formatMoney, formatDateTime } from '../api.js';
+import { api, escapeHtml, formatMoney, formatDateTime, buildWhatsAppUrl } from '../api.js';
 import { icon } from '../icons.js';
 
 export async function renderClients(container, ctx) {
@@ -200,10 +200,10 @@ export async function renderClientDrawer(clientId, drawerRoot, ctx) {
             <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; flex-wrap: wrap;">
               <div>
                 <div style="font-size: 16px; font-weight: 700;">${escapeHtml(client.phone || 'Телефон не указан')}</div>
-                <div style="font-size: 12px; color: var(--text-secondary); margin-top: 4px;">
-                  ${client.whatsapp ? 'WhatsApp: ' + escapeHtml(client.whatsapp) + ' • ' : ''}
-                  ${client.instagram_handle ? 'IG: @' + escapeHtml(client.instagram_handle) + ' • ' : ''}
-                  ${client.telegram_username ? 'TG: @' + escapeHtml(client.telegram_username) : ''}
+                <div style="font-size: 12px; color: var(--text-secondary); margin-top: 4px; display: flex; gap: 10px; flex-wrap: wrap;">
+                  ${(client.whatsapp || client.phone) ? `<a class="social-link" href="${buildWhatsAppUrl(client.whatsapp || client.phone)}" target="_blank" rel="noopener noreferrer">Открыть WhatsApp</a>` : ''}
+                  ${client.instagram_handle ? `<a class="social-link" href="https://www.instagram.com/${encodeURIComponent(client.instagram_handle.replace(/^@+/, ''))}" target="_blank" rel="noopener noreferrer">IG: @${escapeHtml(client.instagram_handle.replace(/^@+/, ''))}</a>` : ''}
+                  ${client.telegram_username ? `<a class="social-link" href="https://t.me/${encodeURIComponent(client.telegram_username.replace(/^@+/, ''))}" target="_blank" rel="noopener noreferrer">TG: @${escapeHtml(client.telegram_username.replace(/^@+/, ''))}</a>` : ''}
                 </div>
               </div>
               <div style="display: flex; gap: 6px;">

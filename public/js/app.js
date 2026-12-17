@@ -1,4 +1,4 @@
-import { api, escapeHtml, formatDateTime } from './api.js';
+import { api, escapeHtml, formatDateTime, SOCIAL_LINKS } from './api.js';
 import { icon } from './icons.js';
 import { renderDashboard, renderAnalytics } from './views/dashboard.js';
 import { renderLeads } from './views/leads.js';
@@ -388,24 +388,46 @@ function renderLogin() {
           <h1 class="login-title">CRM СИСТЕМА АВТОСАЛОНА</h1>
           <p class="login-subtitle">Единое окно для заявок из Instagram, TikTok, WhatsApp, Telegram и сайта. Ведение сделок без ПВ и с любой кредитной историей.</p>
         </div>
-        <div class="login-meta-grid">
-          <div>
-            <div class="eyebrow">Каналы</div>
-            <div style="font-weight: 700; margin-top: 4px;">IG • TikTok • WA • TG • Сайт</div>
-          </div>
-          <div>
-            <div class="eyebrow">Антидубль</div>
-            <div style="font-weight: 700; margin-top: 4px;">Автопроверка и слияние</div>
-          </div>
-          <div>
-            <div class="eyebrow">Роли</div>
-            <div style="font-weight: 700; margin-top: 4px;">Админ / Руководитель / Менеджер</div>
+        <div>
+          <div class="login-meta-grid">
+            <div>
+              <div class="eyebrow">WhatsApp</div>
+              <div style="font-weight: 700; margin-top: 4px;">
+                <a class="social-link" href="${SOCIAL_LINKS.whatsapp}" target="_blank" rel="noopener noreferrer">${SOCIAL_LINKS.whatsappDisplay}</a>
+              </div>
+            </div>
+            <div>
+              <div class="eyebrow">Instagram</div>
+              <div style="font-weight: 700; margin-top: 4px;">
+                <a class="social-link" href="${SOCIAL_LINKS.instagram}" target="_blank" rel="noopener noreferrer">@dasavto_astana</a>
+              </div>
+            </div>
+            <div>
+              <div class="eyebrow">TikTok</div>
+              <div style="font-weight: 700; margin-top: 4px;">
+                <a class="social-link" href="${SOCIAL_LINKS.tiktok}" target="_blank" rel="noopener noreferrer">@dasavto01</a>
+              </div>
+            </div>
           </div>
         </div>
       </section>
 
       <section class="login-panel">
         <div class="login-card">
+          <div class="mobile-brand-banner">
+            <div class="brand-mark">
+              <div class="brand-box">DA</div>
+              <div>
+                <div>DAS AVTO.KZ</div>
+                <div style="font-size: 11px; color: var(--text-muted); font-weight: 400; text-transform: none; letter-spacing: 0;">г. Астана, ул. Акмешит 15а, 3 этаж</div>
+              </div>
+            </div>
+            <div class="social-btn-row" style="margin-top: 12px;">
+              <a class="btn btn-primary btn-sm" href="${SOCIAL_LINKS.whatsapp}" target="_blank" rel="noopener noreferrer">WhatsApp</a>
+              <a class="btn btn-secondary btn-sm" href="${SOCIAL_LINKS.instagram}" target="_blank" rel="noopener noreferrer">Instagram</a>
+              <a class="btn btn-secondary btn-sm" href="${SOCIAL_LINKS.tiktok}" target="_blank" rel="noopener noreferrer">TikTok</a>
+            </div>
+          </div>
           <div class="eyebrow" style="margin-bottom: 6px;">Авторизация сотрудников</div>
           <h2 class="page-title" style="margin-bottom: 20px;">Вход в DAS AVTO CRM</h2>
           <form id="login-form">
@@ -473,6 +495,7 @@ function renderLogin() {
 function renderShell() {
   appEl.innerHTML = `
     <div class="app-shell">
+      <div class="sidebar-backdrop ${ctx.mobileMenuOpen ? 'open' : ''}" id="sidebar-backdrop"></div>
       <aside class="sidebar ${ctx.mobileMenuOpen ? 'open' : ''}" id="sidebar">
         <div class="sidebar-header">
           <div>
@@ -482,7 +505,7 @@ function renderShell() {
             </div>
             <div class="sidebar-sub">Астана • Акмешит 15а</div>
           </div>
-          <button class="btn btn-ghost btn-sm mobile-menu-btn" id="close-mobile-menu">${icon('close', 16)}</button>
+          <button class="btn btn-ghost btn-sm mobile-menu-btn" id="close-mobile-menu" aria-label="Закрыть меню">${icon('close', 16)}</button>
         </div>
 
         <nav class="sidebar-nav">
@@ -493,6 +516,12 @@ function renderShell() {
             </button>
           `).join('')}
         </nav>
+
+        <div class="sidebar-social-row">
+          <a class="pill" href="${SOCIAL_LINKS.whatsapp}" target="_blank" rel="noopener noreferrer">WhatsApp</a>
+          <a class="pill" href="${SOCIAL_LINKS.instagram}" target="_blank" rel="noopener noreferrer">Instagram</a>
+          <a class="pill" href="${SOCIAL_LINKS.tiktok}" target="_blank" rel="noopener noreferrer">TikTok</a>
+        </div>
 
         <div class="sidebar-footer">
           <div style="font-weight: 700; font-size: 13px;">${escapeHtml(ctx.user.name)}</div>
@@ -506,17 +535,20 @@ function renderShell() {
       <div class="main-area">
         <header class="topbar">
           <div class="topbar-left">
-            <button class="mobile-menu-btn" id="open-mobile-menu">${icon('menu', 18)}</button>
-            <div style="font-size: 12px; color: var(--text-muted);">
-              DAS-AVTO Automotive Solutions • Тел: <strong style="color: var(--text-primary);">8776-9999-283</strong>
+            <button class="mobile-menu-btn" id="open-mobile-menu" aria-label="Открыть меню">${icon('menu', 18)}</button>
+            <div class="topbar-brand-info">
+              <span class="topbar-company">DAS AVTO.KZ •</span>
+              <a class="social-link" href="${SOCIAL_LINKS.whatsapp}" target="_blank" rel="noopener noreferrer">WhatsApp: ${SOCIAL_LINKS.whatsappDisplay}</a>
             </div>
           </div>
 
           <div class="topbar-actions">
+            <a class="btn btn-ghost btn-sm topbar-social-btn" href="${SOCIAL_LINKS.instagram}" target="_blank" rel="noopener noreferrer">Instagram</a>
+            <a class="btn btn-ghost btn-sm topbar-social-btn" href="${SOCIAL_LINKS.tiktok}" target="_blank" rel="noopener noreferrer">TikTok</a>
             <div class="notif-wrapper">
               <button class="btn btn-secondary btn-sm" id="notif-toggle-btn">
                 ${icon('bell', 15)}
-                <span>Уведомления</span>
+                <span class="notif-label">Уведомления</span>
                 <span id="notif-badge" class="pill pill-solid ${ctx.unreadCount ? '' : 'hidden'}" style="padding: 0 6px;">${ctx.unreadCount}</span>
               </button>
               <div id="notif-popover" class="notif-popover ${ctx.notifOpen ? '' : 'hidden'}">
@@ -547,12 +579,15 @@ function renderShell() {
     btn.addEventListener('click', () => ctx.navigate(btn.dataset.route));
   });
 
-  document.getElementById('open-mobile-menu')?.addEventListener('click', () => {
-    document.getElementById('sidebar').classList.add('open');
-  });
-  document.getElementById('close-mobile-menu')?.addEventListener('click', () => {
-    document.getElementById('sidebar').classList.remove('open');
-  });
+  const toggleMobileMenu = (open) => {
+    ctx.mobileMenuOpen = open;
+    document.getElementById('sidebar')?.classList.toggle('open', open);
+    document.getElementById('sidebar-backdrop')?.classList.toggle('open', open);
+  };
+
+  document.getElementById('open-mobile-menu')?.addEventListener('click', () => toggleMobileMenu(true));
+  document.getElementById('close-mobile-menu')?.addEventListener('click', () => toggleMobileMenu(false));
+  document.getElementById('sidebar-backdrop')?.addEventListener('click', () => toggleMobileMenu(false));
 
   document.getElementById('logout-btn').addEventListener('click', async () => {
     await api('/api/auth/logout', { method: 'POST' });
