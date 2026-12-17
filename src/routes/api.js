@@ -11,6 +11,7 @@ const {
 const { SESSION_COOKIE, getAuthenticatedUser, canAccessManagerEntity } = require('../middleware/auth');
 const { nowLocalIso, ingestInboundLead, mergeLeadIntoClient, convertLeadToDeal } = require('../services/leadIngestion');
 const { saveWebsiteLeadToSupabase, listWebsiteLeadsFromSupabase } = require('../services/supabase');
+const { sendTelegramLeadNotification } = require('../services/telegram');
 
 const SECRET_KEYS = ['access_token', 'app_secret', 'bot_token', 'api_key'];
 
@@ -152,11 +153,23 @@ function createApiHandler(db) {
           console.error('Supabase sync error:', sbErr.message);
         }
 
+        let telegramSent = false;
+        try {
+          const tgRes = await sendTelegramLeadNotification({ ...body, channel: 'Сайт' }, {
+            lead_id: result.lead.id,
+            is_duplicate: Boolean(result.lead.is_duplicate)
+          });
+          telegramSent = tgRes.sent;
+        } catch (tgErr) {
+          console.error('Telegram notification error:', tgErr.message);
+        }
+
         return sendJson(res, 201, {
           ok: true,
           lead_id: result.lead.id,
           supabase_saved: supabaseSaved,
           supabase_id: supabaseId,
+          telegram_sent: telegramSent,
           is_duplicate: Boolean(result.lead.is_duplicate),
           message: result.lead.is_duplicate
             ? 'Заявка принята и привязана к проверке дубликата в CRM'

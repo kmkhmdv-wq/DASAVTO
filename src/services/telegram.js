@@ -1,0 +1,58 @@
+/**
+ * Telegram Bot API notification sender for new CRM / website leads.
+ */
+
+function escapeTelegramHtml(text) {
+  return String(text ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+}
+
+function getTelegramConfig() {
+  const token = (process.env.TELEGRAM_BOT_TOKEN || '').trim();
+  const chatId = (process.env.TELEGRAM_CHAT_ID || '').trim();
+  if (!token || !chatId) return null;
+  return { token, chatId };
+}
+
+async function sendTelegramLeadNotification(leadPayload, meta = {}) {
+  const cfg = getTelegramConfig();
+  if (!cfg) return { sent: false, reason: 'not_configured' };
+
+  const lines = [
+    `<b>Новая заявка — DAS AVTO.KZ</b>`,
+    meta.is_duplicate ? `<b>Статус:</b> Повторное обращение (дубль #${meta.lead_id})` : `<b>Заявка:</b> #${meta.lead_id || '—'}`,
+    `<b>Канал:</b> ${escapeTelegramHtml(leadPayload.channel || 'Сайт')}`,
+    `<b>Имя:</b> ${escapeTelegramHtml(leadPayload.contact_name || leadPayload.name || 'Не указано')}`,
+    `<b>Телефон:</b> ${escapeTelegramHtml(leadPayload.phone || 'Не указан')}`,
+    leadPayload.car_interest ? `<b>Авто:</b> ${escapeTelegramHtml(leadPayload.car_interest)}` : null,
+    leadPayload.body_type ? `<b>Кузов:</b> ${escapeTelegramHtml(leadPayload.body_type)} (${escapeTelegramHtml(leadPayload.car_condition || 'Любой')})` : null,
+    leadPayload.down_payment_type ? `<b>ПВ:</b> ${escapeTelegramHtml(leadPayload.down_payment_type)}` : null,
+    leadPayload.credit_history_note ? `<b>Кредитная история:</b> ${escapeTelegramHtml(leadPayload.credit_history_note)}` : null,
+    leadPayload.message ? `<b>Комментарий:</b> ${escapeTelegramHtml(leadPayload.message)}` : null
+  ].filter(Boolean);
+
+  const res = await fetch(`https://api.telegram.org/bot${cfg.token}/sendMessage`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({
+      chat_id: cfg.chatId,
+      text: lines.join('\n'),
+      parse_mode: 'HTML',
+      disable_web_page_preview: true
+    })
+  });
+
+  const data = await res.json();
+  if (!res.ok || !data.ok) {
+    throw new Error(`Telegram sendMessage failed (${res.status}): ${JSON.stringify(data)}`);
+  }
+
+  return { sent: true, message_id: data.result?.message_id || null };
+}
+
+module.exports = {
+  getTelegramConfig,
+  sendTelegramLeadNotification
+};
