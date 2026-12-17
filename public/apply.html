@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Заявка на авто — DAS AVTO.KZ (Астана)</title>
+  <link rel="stylesheet" href="/css/styles.css">
+</head>
+<body>
+  <div class="login-shell">
+    <section class="login-hero">
+      <div>
+        <div class="brand-mark">
+          <div class="brand-box">DA</div>
+          <span>DAS AVTO.KZ // AUTOMOTIVE SOLUTIONS</span>
+        </div>
+      </div>
+      <div>
+        <div class="eyebrow" style="margin-bottom: 12px;">Автосалон в Астане • ул. Акмешит 15а, 3 этаж</div>
+        <h1 class="login-title">АВТО В НАЛИЧИИ БЕЗ ПВ</h1>
+        <p class="login-subtitle">Новые автомобили и авто с пробегом (седаны, минивэны). Помощь в одобрении автокредита с любой кредитной историей.</p>
+      </div>
+      <div class="login-meta-grid">
+        <div>
+          <div class="eyebrow">Телефон</div>
+          <div style="font-weight: 700; margin-top: 4px;">8776-9999-283</div>
+        </div>
+        <div>
+          <div class="eyebrow">Instagram</div>
+          <div style="font-weight: 700; margin-top: 4px;">@dasavto_astana</div>
+        </div>
+        <div>
+          <div class="eyebrow">TikTok</div>
+          <div style="font-weight: 700; margin-top: 4px;">@dasavto01</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="login-panel">
+      <div class="login-card">
+        <div class="eyebrow" style="margin-bottom: 6px;">Онлайн-заявка с сайта</div>
+        <h2 class="page-title" style="margin-bottom: 8px;">Подобрать автомобиль</h2>
+        <p style="color: var(--text-secondary); margin: 0 0 24px 0;">
+          Заявка напрямую поступает в CRM отдела продаж DAS AVTO.KZ с автоматической проверкой истории обращений.
+        </p>
+
+        <form id="public-lead-form">
+          <div class="field">
+            <label for="f-name">Ваше имя</label>
+            <input id="f-name" name="contact_name" class="input" placeholder="Например: Азамат" required>
+          </div>
+          <div class="field">
+            <label for="f-phone">Телефон / WhatsApp</label>
+            <input id="f-phone" name="phone" class="input" placeholder="+7 776 000 00 00" required>
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <label for="f-body">Тип кузова</label>
+              <select id="f-body" name="body_type" class="select">
+                <option value="Седан">Седан</option>
+                <option value="Минивэн">Минивэн</option>
+                <option value="Кроссовер">Кроссовер</option>
+                <option value="Другое">Другое</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="f-cond">Состояние</label>
+              <select id="f-cond" name="car_condition" class="select">
+                <option value="Любой">Новый / с пробегом</option>
+                <option value="Новый">Новый автомобиль</option>
+                <option value="С пробегом">С пробегом</option>
+              </select>
+            </div>
+          </div>
+          <div class="field">
+            <label for="f-car">Интересующая марка или модель</label>
+            <input id="f-car" name="car_interest" class="input" placeholder="Например: Hyundai Elantra, Toyota Alphard">
+          </div>
+          <div class="grid-2">
+            <div class="field">
+              <label for="f-pv">Первоначальный взнос</label>
+              <select id="f-pv" name="down_payment_type" class="select">
+                <option value="Без ПВ">Без ПВ (0 ₸)</option>
+                <option value="Есть ПВ">Есть ПВ</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="f-ki">Кредитная история</label>
+              <select id="f-ki" name="credit_history_note" class="select">
+                <option value="Хорошая">Хорошая</option>
+                <option value="Сложная / просрочки">Сложная / есть просрочки</option>
+                <option value="Отсутствует">Отсутствует</option>
+              </select>
+            </div>
+          </div>
+          <div class="field">
+            <label for="f-msg">Комментарий</label>
+            <textarea id="f-msg" name="message" class="textarea" placeholder="Удобное время для звонка или показа на ул. Акмешит 15а"></textarea>
+          </div>
+          <button type="submit" class="btn btn-primary" style="width: 100%; padding: 12px;">Отправить заявку в салон</button>
+        </form>
+
+        <div id="form-result" class="card hidden" style="margin-top: 16px;"></div>
+
+        <div style="margin-top: 20px; text-align: center;">
+          <a href="/" class="link-btn" style="font-size: 13px;">Перейти ко входу для сотрудников CRM</a>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script>
+    const form = document.getElementById('public-lead-form');
+    const resultEl = document.getElementById('form-result');
+
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const fd = new FormData(form);
+      const payload = Object.fromEntries(fd.entries());
+      resultEl.classList.remove('hidden');
+      resultEl.textContent = 'Отправка заявки...';
+      try {
+        const res = await fetch('/api/public/website-lead', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Ошибка отправки');
+        resultEl.innerHTML = '<strong>Заявка #' + data.lead_id + ' принята.</strong><br><span style="color: var(--text-secondary)">' + data.message + '</span>';
+        form.reset();
+      } catch (err) {
+        resultEl.textContent = 'Ошибка: ' + err.message;
+      }
+    });
+  </script>
+</body>
+</html>

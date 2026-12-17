@@ -1,0 +1,13 @@
+{
+  "name": "dasavto-crm",
+  "version": "1.0.0",
+  "description": "CRM система для автосалона DAS AVTO.KZ (Астана)",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test tests/api.test.js"
+  },
+  "engines": {
+    "node": "22.x"
+  }
+}
