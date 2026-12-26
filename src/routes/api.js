@@ -200,7 +200,10 @@ function createApiHandler(db) {
         const { raw, body } = await readJsonBody(req);
         const cfg = JSON.parse(integration.config_json || '{}');
         const appSecret = decryptSecret(cfg.app_secret_enc || '');
-        if (!verifyMetaSignature(raw, req.headers['x-hub-signature-256'], appSecret)) {
+        if (!appSecret && process.env.NODE_ENV === 'production') {
+          return sendJson(res, 401, { error: 'Meta App Secret не настроен' });
+        }
+        if (appSecret && !verifyMetaSignature(raw, req.headers['x-hub-signature-256'], appSecret)) {
           return sendJson(res, 401, { error: 'Invalid Meta signature' });
         }
 
@@ -218,7 +221,10 @@ function createApiHandler(db) {
         const { raw, body } = await readJsonBody(req);
         const cfg = JSON.parse(integration.config_json || '{}');
         const appSecret = decryptSecret(cfg.app_secret_enc || '');
-        if (!verifyMetaSignature(raw, req.headers['x-hub-signature-256'], appSecret)) {
+        if (!appSecret && process.env.NODE_ENV === 'production') {
+          return sendJson(res, 401, { error: 'Meta App Secret не настроен' });
+        }
+        if (appSecret && !verifyMetaSignature(raw, req.headers['x-hub-signature-256'], appSecret)) {
           return sendJson(res, 401, { error: 'Invalid Meta signature' });
         }
 
@@ -236,6 +242,9 @@ function createApiHandler(db) {
         const cfg = JSON.parse(integration.config_json || '{}');
         const expectedSecret = cfg.secret_token || '';
         const providedSecret = req.headers['x-telegram-bot-api-secret-token'] || '';
+        if (!expectedSecret && process.env.NODE_ENV === 'production') {
+          return sendJson(res, 401, { error: 'Telegram Secret Token не настроен' });
+        }
         if (expectedSecret && providedSecret !== expectedSecret) {
           return sendJson(res, 401, { error: 'Invalid Telegram secret token' });
         }
