@@ -1,3 +1,4 @@
+const crypto = require('node:crypto');
 const {
   verifyPassword,
   hashPassword,
@@ -311,6 +312,50 @@ function createApiHandler(db) {
         return sendJson(res, 201, result);
       }
 
+      if (pathname === '/api/leads/bulk-assign' && method === 'POST') {
+        if (user.role !== 'admin' && user.role !== 'head') {
+          return sendJson(res, 403, { error: 'Недостаточно прав для массового назначения заявок' });
+        }
+        const { body } = await readJsonBody(req);
+        const leadIds = Array.isArray(body.lead_ids) ? body.lead_ids.map(Number).filter(Boolean) : [];
+        if (leadIds.length === 0) return sendJson(res, 400, { error: 'Не выбраны заявки' });
+        const targetManagerId = body.assigned_manager_id ? Number(body.assigned_manager_id) : null;
+        const targetHeadId = body.assigned_head_id ? Number(body.assigned_head_id) : (user.role === 'head' ? user.id : null);
+        const now = nowLocalIso();
+
+        const getLead = db.prepare('SELECT id, assigned_manager_id FROM leads WHERE id = ?');
+        const updLead = db.prepare('UPDATE leads SET assigned_manager_id = ?, assigned_head_id = COALESCE(?, assigned_head_id), assigned_at = ?, updated_at = ? WHERE id = ?');
+        const insHist = db.prepare('INSERT INTO lead_assignment_history (lead_id, from_manager_id, to_manager_id, assigned_head_id, assigned_by_id, note, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)');
+
+        for (const lid of leadIds) {
+          const row = getLead.get(lid);
+          if (!row) continue;
+          updLead.run(targetManagerId, targetHeadId, now, now, lid);
+          insHist.run(lid, row.assigned_manager_id, targetManagerId, targetHeadId, user.id, 'Массовое назначение', now);
+        }
+        return sendJson(res, 200, { ok: true, count: leadIds.length });
+      }
+
+      const leadHistoryMatch = pathname.match(/^\/api\/leads\/(\d+)\/history$/);
+      if (leadHistoryMatch && method === 'GET') {
+        const leadId = Number(leadHistoryMatch[1]);
+        const rows = db.prepare(`
+          SELECT h.*,
+            fm.name AS from_manager_name,
+            tm.name AS to_manager_name,
+            ab.name AS assigned_by_name,
+            ah.name AS assigned_head_name
+          FROM lead_assignment_history h
+          LEFT JOIN employees fm ON fm.id = h.from_manager_id
+          LEFT JOIN employees tm ON tm.id = h.to_manager_id
+          LEFT JOIN employees ab ON ab.id = h.assigned_by_id
+          LEFT JOIN employees ah ON ah.id = h.assigned_head_id
+          WHERE h.lead_id = ?
+          ORDER BY h.created_at DESC, h.id DESC
+        `).all(leadId);
+        return sendJson(res, 200, { history: rows });
+      }
+
       const leadMatch = pathname.match(/^\/api\/leads\/(\d+)$/);
       if (leadMatch && method === 'PATCH') {
         const leadId = Number(leadMatch[1]);
@@ -325,18 +370,33 @@ function createApiHandler(db) {
         const nextManager = body.assigned_manager_id !== undefined
           ? (body.assigned_manager_id ? Number(body.assigned_manager_id) : null)
           : lead.assigned_manager_id;
+        const nextHead = body.assigned_head_id !== undefined
+          ? (body.assigned_head_id ? Number(body.assigned_head_id) : null)
+          : lead.assigned_head_id;
         const nextCar = body.car_interest !== undefined ? String(body.car_interest) : lead.car_interest;
 
         // If a manager takes an unassigned lead, assign it to them
-        const resolvedManager = (user.role === 'manager' && !lead.assigned_manager_id && nextManager === null && nextStatus !== 'new')
+        const resolvedManager = ((user.role === 'manager' || user.role === 'employee') && !lead.assigned_manager_id && nextManager === null && nextStatus !== 'new')
           ? user.id
           : nextManager;
 
+        const now = nowLocalIso();
+        const managerChanged = resolvedManager !== lead.assigned_manager_id;
+        const nextAssignedAt = managerChanged ? now : lead.assigned_at;
+        const nextAcceptedBy = (nextStatus !== 'new' && !lead.accepted_by_id) ? user.id : lead.accepted_by_id;
+
         db.prepare(`
           UPDATE leads
-          SET status = ?, assigned_manager_id = ?, car_interest = ?, updated_at = ?
+          SET status = ?, assigned_manager_id = ?, assigned_head_id = ?, accepted_by_id = ?, assigned_at = ?, car_interest = ?, updated_at = ?
           WHERE id = ?
-        `).run(nextStatus, resolvedManager, nextCar, nowLocalIso(), leadId);
+        `).run(nextStatus, resolvedManager, nextHead, nextAcceptedBy, nextAssignedAt, nextCar, now, leadId);
+
+        if (managerChanged) {
+          db.prepare(`
+            INSERT INTO lead_assignment_history (lead_id, from_manager_id, to_manager_id, assigned_head_id, assigned_by_id, note, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+          `).run(leadId, lead.assigned_manager_id, resolvedManager, nextHead, user.id, String(body.assignment_note || 'Переназначение ответственного'), now);
+        }
 
         return sendJson(res, 200, { lead: db.prepare('SELECT * FROM leads WHERE id = ?').get(leadId) });
       }
@@ -714,9 +774,15 @@ function createApiHandler(db) {
       // --- EMPLOYEES ---
       if (pathname === '/api/employees' && method === 'GET') {
         const rows = db.prepare(`
-          SELECT id, name, email, phone, role, is_active, can_view_unassigned, can_merge_duplicates, can_export, created_at
-          FROM employees
-          ORDER BY CASE role WHEN 'admin' THEN 1 WHEN 'head' THEN 2 ELSE 3 END, name ASC
+          SELECT
+            e.id, e.uuid, e.name, e.email, e.phone, e.position, e.department, e.supervisor_id,
+            s.name AS supervisor_name,
+            e.role, e.is_active, e.can_view_unassigned, e.can_merge_duplicates, e.can_export, e.created_at,
+            (SELECT COUNT(*) FROM leads l WHERE l.assigned_manager_id = e.id) AS leads_count,
+            (SELECT COUNT(*) FROM deals d WHERE d.assigned_manager_id = e.id AND d.outcome = 'won') AS won_deals_count
+          FROM employees e
+          LEFT JOIN employees s ON s.id = e.supervisor_id
+          ORDER BY CASE e.role WHEN 'admin' THEN 1 WHEN 'head' THEN 2 WHEN 'manager' THEN 3 ELSE 4 END, e.name ASC
         `).all();
         return sendJson(res, 200, { employees: rows });
       }
@@ -729,18 +795,23 @@ function createApiHandler(db) {
         if (!body.name || !body.email || !body.password) {
           return sendJson(res, 400, { error: 'Укажите имя, email и пароль сотрудника' });
         }
-        const role = ['admin', 'head', 'manager'].includes(body.role) ? body.role : 'manager';
+        const role = ['admin', 'head', 'manager', 'employee'].includes(body.role) ? body.role : 'manager';
         const email = String(body.email).trim().toLowerCase();
         const existing = db.prepare('SELECT id FROM employees WHERE LOWER(email) = ?').get(email);
         if (existing) return sendJson(res, 409, { error: 'Сотрудник с таким email уже существует' });
 
+        const supervisorId = body.supervisor_id ? Number(body.supervisor_id) : null;
         const resEmp = db.prepare(`
-          INSERT INTO employees (name, email, phone, role, password_hash, is_active, can_view_unassigned, can_merge_duplicates, can_export, created_at)
-          VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
+          INSERT INTO employees (uuid, name, email, phone, position, department, supervisor_id, role, password_hash, is_active, can_view_unassigned, can_merge_duplicates, can_export, created_at)
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
         `).run(
+          crypto.randomUUID(),
           String(body.name).trim(),
           email,
           String(body.phone || '').trim(),
+          String(body.position || '').trim(),
+          String(body.department || '').trim(),
+          supervisorId,
           role,
           hashPassword(String(body.password)),
           body.can_view_unassigned !== undefined ? (body.can_view_unassigned ? 1 : 0) : 1,
@@ -748,8 +819,31 @@ function createApiHandler(db) {
           body.can_export ? 1 : 0,
           nowLocalIso()
         );
-        const created = db.prepare('SELECT id, name, email, phone, role, is_active, can_view_unassigned, can_merge_duplicates, can_export, created_at FROM employees WHERE id = ?').get(resEmp.lastInsertRowid);
+        const created = db.prepare('SELECT id, uuid, name, email, phone, position, department, supervisor_id, role, is_active, can_view_unassigned, can_merge_duplicates, can_export, created_at FROM employees WHERE id = ?').get(resEmp.lastInsertRowid);
         return sendJson(res, 201, { employee: created });
+      }
+
+      const empReassignMatch = pathname.match(/^\/api\/employees\/(\d+)\/reassign$/);
+      if (empReassignMatch && method === 'POST') {
+        if (user.role !== 'admin' && user.role !== 'head') {
+          return sendJson(res, 403, { error: 'Недостаточно прав для переназначения' });
+        }
+        const fromId = Number(empReassignMatch[1]);
+        const { body } = await readJsonBody(req);
+        const toId = body.to_manager_id ? Number(body.to_manager_id) : null;
+        if (!toId) return sendJson(res, 400, { error: 'Укажите нового ответственного сотрудника' });
+        const now = nowLocalIso();
+
+        const leadsToMove = db.prepare('SELECT id FROM leads WHERE assigned_manager_id = ?').all(fromId);
+        const insHist = db.prepare('INSERT INTO lead_assignment_history (lead_id, from_manager_id, to_manager_id, assigned_by_id, note, created_at) VALUES (?, ?, ?, ?, ?, ?)');
+        for (const l of leadsToMove) {
+          insHist.run(l.id, fromId, toId, user.id, 'Массовый перенос при смене/деактивации сотрудника', now);
+        }
+        db.prepare('UPDATE leads SET assigned_manager_id = ?, assigned_at = ?, updated_at = ? WHERE assigned_manager_id = ?').run(toId, now, now, fromId);
+        db.prepare('UPDATE clients SET assigned_manager_id = ?, updated_at = ? WHERE assigned_manager_id = ?').run(toId, now, fromId);
+        db.prepare('UPDATE deals SET assigned_manager_id = ?, updated_at = ? WHERE assigned_manager_id = ?').run(toId, now, fromId);
+        db.prepare("UPDATE tasks SET assigned_manager_id = ? WHERE assigned_manager_id = ? AND status = 'pending'").run(toId, fromId);
+        return sendJson(res, 200, { ok: true, moved_leads: leadsToMove.length });
       }
 
       const empMatch = pathname.match(/^\/api\/employees\/(\d+)$/);
@@ -762,17 +856,23 @@ function createApiHandler(db) {
         if (!emp) return sendJson(res, 404, { error: 'Сотрудник не найден' });
         const { body } = await readJsonBody(req);
 
-        const nextRole = ['admin', 'head', 'manager'].includes(body.role) ? body.role : emp.role;
+        const nextRole = ['admin', 'head', 'manager', 'employee'].includes(body.role) ? body.role : emp.role;
         const nextHash = body.password ? hashPassword(String(body.password)) : emp.password_hash;
+        const nextSupervisor = body.supervisor_id !== undefined
+          ? (body.supervisor_id ? Number(body.supervisor_id) : null)
+          : emp.supervisor_id;
 
         db.prepare(`
           UPDATE employees
-          SET name = ?, phone = ?, role = ?, password_hash = ?, is_active = ?,
+          SET name = ?, phone = ?, position = ?, department = ?, supervisor_id = ?, role = ?, password_hash = ?, is_active = ?,
               can_view_unassigned = ?, can_merge_duplicates = ?, can_export = ?
           WHERE id = ?
         `).run(
           body.name !== undefined ? String(body.name).trim() : emp.name,
           body.phone !== undefined ? String(body.phone).trim() : emp.phone,
+          body.position !== undefined ? String(body.position).trim() : emp.position,
+          body.department !== undefined ? String(body.department).trim() : emp.department,
+          nextSupervisor,
           nextRole,
           nextHash,
           body.is_active !== undefined ? (body.is_active ? 1 : 0) : emp.is_active,
@@ -781,8 +881,31 @@ function createApiHandler(db) {
           body.can_export !== undefined ? (body.can_export ? 1 : 0) : emp.can_export,
           empId
         );
-        const updated = db.prepare('SELECT id, name, email, phone, role, is_active, can_view_unassigned, can_merge_duplicates, can_export, created_at FROM employees WHERE id = ?').get(empId);
+        const updated = db.prepare('SELECT id, uuid, name, email, phone, position, department, supervisor_id, role, is_active, can_view_unassigned, can_merge_duplicates, can_export, created_at FROM employees WHERE id = ?').get(empId);
         return sendJson(res, 200, { employee: updated });
+      }
+
+      if (empMatch && method === 'DELETE') {
+        if (user.role !== 'admin') {
+          return sendJson(res, 403, { error: 'Только Администратор может удалять сотрудников' });
+        }
+        const empId = Number(empMatch[1]);
+        if (empId === user.id) {
+          return sendJson(res, 400, { error: 'Нельзя удалить свою текущую учётную запись' });
+        }
+        const emp = db.prepare('SELECT * FROM employees WHERE id = ?').get(empId);
+        if (!emp) return sendJson(res, 404, { error: 'Сотрудник не найден' });
+        const reassignTo = urlObj.searchParams.get('reassign_to_id');
+        if (reassignTo) {
+          const toId = Number(reassignTo);
+          const now = nowLocalIso();
+          db.prepare('UPDATE leads SET assigned_manager_id = ?, assigned_at = ?, updated_at = ? WHERE assigned_manager_id = ?').run(toId, now, now, empId);
+          db.prepare('UPDATE clients SET assigned_manager_id = ?, updated_at = ? WHERE assigned_manager_id = ?').run(toId, now, empId);
+          db.prepare('UPDATE deals SET assigned_manager_id = ?, updated_at = ? WHERE assigned_manager_id = ?').run(toId, now, empId);
+          db.prepare("UPDATE tasks SET assigned_manager_id = ? WHERE assigned_manager_id = ? AND status = 'pending'").run(toId, empId);
+        }
+        db.prepare('DELETE FROM employees WHERE id = ?').run(empId);
+        return sendJson(res, 200, { ok: true });
       }
 
       // --- ANALYTICS ---

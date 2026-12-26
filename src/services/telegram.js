@@ -57,27 +57,45 @@ function buildTelegramMessagePayload(leadPayload, meta = {}) {
   return body;
 }
 
-async function sendTelegramLeadNotification(leadPayload, meta = {}) {
+async function sendTelegramLeadNotification(leadPayload, meta = {}, options = {}) {
   const cfg = getTelegramConfig();
   if (!cfg) return { sent: false, reason: 'not_configured' };
 
   const payload = buildTelegramMessagePayload(leadPayload, meta);
-
-  const res = await fetch(`https://api.telegram.org/bot${cfg.token}/sendMessage`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      chat_id: cfg.chatId,
-      ...payload
-    })
+  const maxAttempts = Number(options.retries ?? 3);
+  const url = `https://api.telegram.org/bot${cfg.token}/sendMessage`;
+  const bodyStr = JSON.stringify({
+    chat_id: cfg.chatId,
+    ...payload
   });
 
-  const data = await res.json();
-  if (!res.ok || !data.ok) {
-    throw new Error(`Telegram sendMessage failed (${res.status}): ${JSON.stringify(data)}`);
+  let lastError = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: bodyStr,
+        signal: AbortSignal.timeout(8000)
+      });
+
+      const data = await res.json();
+      if (res.ok && data.ok) {
+        return { sent: true, message_id: data.result?.message_id || null };
+      }
+
+      lastError = new Error(`Telegram sendMessage failed (${res.status}): ${data.description || 'unknown error'}`);
+      const retryable = res.status === 429 || res.status >= 500;
+      if (!retryable || attempt === maxAttempts) break;
+    } catch (err) {
+      lastError = err;
+      if (attempt === maxAttempts) break;
+    }
+
+    await new Promise((r) => setTimeout(r, 400 * attempt));
   }
 
-  return { sent: true, message_id: data.result?.message_id || null };
+  throw lastError || new Error('Telegram sendMessage failed');
 }
 
 module.exports = {

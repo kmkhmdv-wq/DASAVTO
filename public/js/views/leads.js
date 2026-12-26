@@ -11,14 +11,18 @@ const STATUS_LABELS = {
 };
 
 export async function renderLeads(container, ctx) {
-  const filters = ctx.state.leadFilters || { channel: 'all', status: 'all', q: '' };
+  const filters = ctx.state.leadFilters || { channel: 'all', status: 'all', q: '', assigned_manager_id: 'all' };
   const qs = new URLSearchParams(filters).toString();
   const [{ leads }, { employees }] = await Promise.all([
     api(`/api/leads?${qs}`),
     api('/api/employees')
   ]);
 
-  const dupCount = leads.filter((l) => l.status === 'duplicate_pending').length;
+  const canAssign = ctx.user.role === 'admin' || ctx.user.role === 'head';
+  const filteredLeads = filters.assigned_manager_id && filters.assigned_manager_id !== 'all'
+    ? leads.filter((l) => filters.assigned_manager_id === 'unassigned' ? !l.assigned_manager_id : String(l.assigned_manager_id) === String(filters.assigned_manager_id))
+    : leads;
+  const dupCount = filteredLeads.filter((l) => l.status === 'duplicate_pending').length;
 
   container.innerHTML = `
     <div class="section-header">
@@ -43,7 +47,7 @@ export async function renderLeads(container, ctx) {
     ` : ''}
 
     <div class="toolbar">
-      <input id="lead-search" class="input" placeholder="Поиск по имени, телефону, авто..." value="${escapeHtml(filters.q)}">
+      <input id="lead-search" class="input" placeholder="Поиск по имени, телефону, авто..." value="${escapeHtml(filters.q || '')}">
       <select id="lead-channel" class="select">
         <option value="all" ${filters.channel === 'all' ? 'selected' : ''}>Все каналы</option>
         ${['Instagram', 'TikTok', 'WhatsApp', 'Telegram', 'Сайт', 'Телефон'].map((ch) =>
@@ -56,12 +60,35 @@ export async function renderLeads(container, ctx) {
           `<option value="${k}" ${filters.status === k ? 'selected' : ''}>${v}</option>`
         ).join('')}
       </select>
+      ${canAssign ? `
+        <select id="lead-manager" class="select">
+          <option value="all" ${!filters.assigned_manager_id || filters.assigned_manager_id === 'all' ? 'selected' : ''}>Все сотрудники</option>
+          <option value="unassigned" ${filters.assigned_manager_id === 'unassigned' ? 'selected' : ''}>Не назначены</option>
+          ${employees.filter((e) => e.is_active).map((e) =>
+            `<option value="${e.id}" ${String(filters.assigned_manager_id) === String(e.id) ? 'selected' : ''}>${escapeHtml(e.name)}</option>`
+          ).join('')}
+        </select>
+      ` : ''}
     </div>
+
+    ${canAssign ? `
+      <div id="bulk-assign-bar" class="card" style="display: none; margin-bottom: 12px; padding: 10px 14px; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap;">
+        <div style="font-size: 13px;">Выбрано заявок: <strong id="bulk-selected-count">0</strong></div>
+        <div style="display: flex; gap: 8px; flex-wrap: wrap; align-items: center;">
+          <select id="bulk-manager-select" class="select" style="min-height: 36px; padding: 4px 10px;">
+            <option value="">Выберите сотрудника...</option>
+            ${employees.filter((e) => e.is_active).map((e) => `<option value="${e.id}">${escapeHtml(e.name)}</option>`).join('')}
+          </select>
+          <button class="btn btn-primary btn-sm" id="bulk-assign-btn">Назначить</button>
+        </div>
+      </div>
+    ` : ''}
 
     <div class="table-wrap">
       <table class="crm-table">
         <thead>
           <tr>
+            ${canAssign ? '<th style="width: 34px;"><input type="checkbox" id="leads-select-all"></th>' : ''}
             <th>Дата / Канал</th>
             <th>Контакт</th>
             <th>Интерес и кредит</th>
@@ -71,8 +98,16 @@ export async function renderLeads(container, ctx) {
           </tr>
         </thead>
         <tbody>
-          ${leads.length === 0 ? '<tr><td colspan="6" style="color: var(--text-muted);">По выбранным фильтрам заявок нет</td></tr>' : leads.map((l) => `
+          ${filteredLeads.length === 0 ? `
             <tr>
+              <td colspan="${canAssign ? 7 : 6}" style="text-align: center; padding: 36px 16px; color: var(--text-muted);">
+                <div style="margin-bottom: 10px;">Заявок пока нет.</div>
+                <button class="btn btn-secondary btn-sm" id="empty-add-lead">${icon('plus', 14)} Добавить первую заявку</button>
+              </td>
+            </tr>
+          ` : filteredLeads.map((l) => `
+            <tr>
+              ${canAssign ? `<td><input type="checkbox" class="lead-row-check" value="${l.id}"></td>` : ''}
               <td>
                 <span class="pill">${escapeHtml(l.channel)}</span>
                 <div style="font-size: 12px; color: var(--text-muted); margin-top: 6px;">${formatDateTime(l.created_at)}</div>
@@ -102,7 +137,7 @@ export async function renderLeads(container, ctx) {
                     ${escapeHtml(STATUS_LABELS[l.status] || l.status)}
                   </span>
                 </div>
-                ${ctx.user.role !== 'manager' ? `
+                ${canAssign ? `
                   <select class="select" style="padding: 4px 8px; font-size: 12px;" data-assign-lead="${l.id}">
                     <option value="">Не назначен</option>
                     ${employees.filter((e) => e.is_active).map((e) =>
@@ -110,6 +145,7 @@ export async function renderLeads(container, ctx) {
                     ).join('')}
                   </select>
                 ` : `<div style="font-size: 12px; color: var(--text-muted);">${escapeHtml(l.manager_name || 'Свободная')}</div>`}
+                ${l.assigned_at ? `<div style="font-size: 11px; color: var(--text-muted); margin-top: 4px;">Назначена: ${formatDateTime(l.assigned_at)}</div>` : ''}
               </td>
               <td>
                 <div style="display: flex; flex-direction: column; gap: 6px; align-items: flex-start;">
@@ -125,6 +161,7 @@ export async function renderLeads(container, ctx) {
                   ${l.status === 'new' ? `
                     <button class="btn btn-ghost btn-sm" data-take-lead="${l.id}">Взять в работу</button>
                   ` : ''}
+                  <button class="btn btn-ghost btn-sm" data-lead-history="${l.id}">История назначений</button>
                 </div>
               </td>
             </tr>
@@ -138,7 +175,8 @@ export async function renderLeads(container, ctx) {
     ctx.state.leadFilters = {
       q: container.querySelector('#lead-search').value,
       channel: container.querySelector('#lead-channel').value,
-      status: container.querySelector('#lead-status').value
+      status: container.querySelector('#lead-status').value,
+      assigned_manager_id: container.querySelector('#lead-manager')?.value || 'all'
     };
     ctx.refresh();
   };
@@ -150,11 +188,72 @@ export async function renderLeads(container, ctx) {
   });
   container.querySelector('#lead-channel').addEventListener('change', applyFilter);
   container.querySelector('#lead-status').addEventListener('change', applyFilter);
+  container.querySelector('#lead-manager')?.addEventListener('change', applyFilter);
   container.querySelector('#btn-add-lead').addEventListener('click', () => ctx.openNewLeadModal());
+  container.querySelector('#empty-add-lead')?.addEventListener('click', () => ctx.openNewLeadModal());
 
   container.querySelector('#filter-dups-btn')?.addEventListener('click', () => {
     ctx.state.leadFilters = { ...filters, status: 'duplicate_pending' };
     ctx.refresh();
+  });
+
+  if (canAssign) {
+    const bulkBar = container.querySelector('#bulk-assign-bar');
+    const countEl = container.querySelector('#bulk-selected-count');
+    const selectAll = container.querySelector('#leads-select-all');
+    const rowChecks = Array.from(container.querySelectorAll('.lead-row-check'));
+    const syncBulk = () => {
+      const selected = rowChecks.filter((c) => c.checked).map((c) => Number(c.value));
+      countEl.textContent = String(selected.length);
+      bulkBar.style.display = selected.length > 0 ? 'flex' : 'none';
+    };
+    selectAll?.addEventListener('change', () => {
+      rowChecks.forEach((c) => { c.checked = selectAll.checked; });
+      syncBulk();
+    });
+    rowChecks.forEach((c) => c.addEventListener('change', syncBulk));
+    container.querySelector('#bulk-assign-btn')?.addEventListener('click', async () => {
+      const selected = rowChecks.filter((c) => c.checked).map((c) => Number(c.value));
+      const mgrId = container.querySelector('#bulk-manager-select').value;
+      if (!mgrId) return ctx.toast('Выберите сотрудника для назначения', true);
+      try {
+        await api('/api/leads/bulk-assign', {
+          method: 'POST',
+          body: { lead_ids: selected, assigned_manager_id: Number(mgrId) }
+        });
+        ctx.toast(`Назначено заявок: ${selected.length}`);
+        ctx.refresh();
+      } catch (err) {
+        ctx.toast(err.message, true);
+      }
+    });
+  }
+
+  container.querySelectorAll('[data-lead-history]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const leadId = Number(btn.dataset.leadHistory);
+      try {
+        const { history } = await api(`/api/leads/${leadId}/history`);
+        ctx.openModal(`История назначений заявки #${leadId}`, history.length === 0
+          ? `<div style="color: var(--text-muted); padding: 12px 0;">История переназначений пока пуста.</div>`
+          : `<div style="display: flex; flex-direction: column; gap: 10px;">
+              ${history.map((h) => `
+                <div class="card" style="padding: 10px 12px;">
+                  <div style="font-size: 13px;">
+                    <strong>${escapeHtml(h.from_manager_name || 'Не назначен')}</strong> → <strong>${escapeHtml(h.to_manager_name || 'Не назначен')}</strong>
+                  </div>
+                  <div style="font-size: 12px; color: var(--text-muted); margin-top: 4px;">
+                    Кто назначил: ${escapeHtml(h.assigned_by_name || 'Система')} • ${formatDateTime(h.created_at)}
+                  </div>
+                  ${h.note ? `<div style="font-size: 12px; color: var(--text-secondary); margin-top: 4px;">${escapeHtml(h.note)}</div>` : ''}
+                </div>
+              `).join('')}
+            </div>`
+        );
+      } catch (err) {
+        ctx.toast(err.message, true);
+      }
+    });
   });
 
   container.querySelectorAll('[data-open-client]').forEach((btn) => {

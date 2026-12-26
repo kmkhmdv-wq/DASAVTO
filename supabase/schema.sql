@@ -30,3 +30,75 @@ BEGIN
       WITH CHECK (true);
   END IF;
 END $$;
+
+-- Справочник ролей (расширяемая ролевая модель)
+CREATE TABLE IF NOT EXISTS public.roles (
+  id BIGSERIAL PRIMARY KEY,
+  code TEXT NOT NULL UNIQUE,
+  label TEXT NOT NULL,
+  description TEXT NOT NULL DEFAULT '',
+  is_system BOOLEAN NOT NULL DEFAULT true,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+INSERT INTO public.roles (code, label, description, is_system)
+VALUES
+  ('admin', 'Администратор', 'Полный доступ ко всей CRM, сотрудникам, настройкам и интеграциям.', true),
+  ('head', 'Руководитель', 'Просмотр своей команды, клиентов, сделок, задач и показателей эффективности.', true),
+  ('manager', 'Менеджер', 'Обработка закреплённых заявок, клиентов, сделок и задач.', true),
+  ('employee', 'Сотрудник', 'Доступ только к разрешённым функциям CRM.', true)
+ON CONFLICT (code) DO NOTHING;
+
+-- Сотрудники с постоянными UUID
+CREATE TABLE IF NOT EXISTS public.employees (
+  id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+  full_name TEXT NOT NULL,
+  email TEXT NOT NULL UNIQUE,
+  phone TEXT NOT NULL DEFAULT '',
+  position TEXT NOT NULL DEFAULT '',
+  department TEXT NOT NULL DEFAULT '',
+  supervisor_id UUID REFERENCES public.employees(id) ON DELETE SET NULL,
+  role TEXT NOT NULL REFERENCES public.roles(code) DEFAULT 'manager',
+  is_active BOOLEAN NOT NULL DEFAULT true,
+  can_view_unassigned BOOLEAN NOT NULL DEFAULT true,
+  can_merge_duplicates BOOLEAN NOT NULL DEFAULT true,
+  can_export BOOLEAN NOT NULL DEFAULT false,
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+-- История переназначений заявок
+CREATE TABLE IF NOT EXISTS public.lead_assignment_history (
+  id BIGSERIAL PRIMARY KEY,
+  lead_id BIGINT NOT NULL,
+  from_manager_id UUID REFERENCES public.employees(id) ON DELETE SET NULL,
+  to_manager_id UUID REFERENCES public.employees(id) ON DELETE SET NULL,
+  assigned_head_id UUID REFERENCES public.employees(id) ON DELETE SET NULL,
+  assigned_by_id UUID REFERENCES public.employees(id) ON DELETE SET NULL,
+  note TEXT NOT NULL DEFAULT '',
+  created_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+);
+
+ALTER TABLE public.roles ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.employees ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.lead_assignment_history ENABLE ROW LEVEL SECURITY;
+
+-- Базовые RLS-политики (service_role имеет полный доступ; anon не читает сотрудников и историю)
+DO $$
+BEGIN
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies
+    WHERE schemaname = 'public' AND tablename = 'roles' AND policyname = 'Authenticated read roles'
+  ) THEN
+    CREATE POLICY "Authenticated read roles"
+      ON public.roles FOR SELECT TO authenticated USING (true);
+  END IF;
+
+  IF NOT EXISTS (
+    SELECT 1 FROM pg_policies
+    WHERE schemaname = 'public' AND tablename = 'employees' AND policyname = 'Authenticated read own or team employees'
+  ) THEN
+    CREATE POLICY "Authenticated read own or team employees"
+      ON public.employees FOR SELECT TO authenticated
+      USING (id = auth.uid() OR supervisor_id = auth.uid());
+  END IF;
+END $$;

@@ -1,8 +1,9 @@
+const crypto = require('node:crypto');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
-const { hashPassword, normalizePhone, encryptSecret } = require('../utils/crypto');
+const { hashPassword, normalizePhone } = require('../utils/crypto');
 
 const DEFAULT_DB_PATH = process.env.VERCEL
   ? path.join(os.tmpdir(), 'dasavto_crm.db')
@@ -18,18 +19,32 @@ function createDatabase(dbPath = DEFAULT_DB_PATH) {
   db.exec('PRAGMA foreign_keys = ON;');
 
   initSchema(db);
+  migrateSchema(db);
   seedIfEmpty(db);
   return db;
 }
 
 function initSchema(db) {
   db.exec(`
+    CREATE TABLE IF NOT EXISTS roles (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      code TEXT NOT NULL UNIQUE,
+      label TEXT NOT NULL,
+      description TEXT NOT NULL DEFAULT '',
+      is_system INTEGER NOT NULL DEFAULT 1,
+      created_at TEXT NOT NULL
+    );
+
     CREATE TABLE IF NOT EXISTS employees (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
+      uuid TEXT UNIQUE,
       name TEXT NOT NULL,
       email TEXT NOT NULL UNIQUE,
       phone TEXT NOT NULL DEFAULT '',
-      role TEXT NOT NULL CHECK (role IN ('admin', 'head', 'manager')),
+      position TEXT NOT NULL DEFAULT '',
+      department TEXT NOT NULL DEFAULT '',
+      supervisor_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+      role TEXT NOT NULL,
       password_hash TEXT NOT NULL,
       is_active INTEGER NOT NULL DEFAULT 1,
       can_view_unassigned INTEGER NOT NULL DEFAULT 1,
@@ -111,10 +126,26 @@ function initSchema(db) {
       duplicate_of_client_id INTEGER REFERENCES clients(id) ON DELETE SET NULL,
       is_duplicate INTEGER NOT NULL DEFAULT 0,
       assigned_manager_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+      assigned_head_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+      accepted_by_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+      assigned_at TEXT,
       deal_id INTEGER REFERENCES deals(id) ON DELETE SET NULL,
       created_at TEXT NOT NULL,
       updated_at TEXT NOT NULL
     );
+
+    CREATE TABLE IF NOT EXISTS lead_assignment_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      lead_id INTEGER NOT NULL REFERENCES leads(id) ON DELETE CASCADE,
+      from_manager_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+      to_manager_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+      assigned_head_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+      assigned_by_id INTEGER REFERENCES employees(id) ON DELETE SET NULL,
+      note TEXT NOT NULL DEFAULT '',
+      created_at TEXT NOT NULL
+    );
+
+    CREATE INDEX IF NOT EXISTS idx_lead_assign_hist_lead ON lead_assignment_history(lead_id);
 
     CREATE TABLE IF NOT EXISTS communications (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -187,238 +218,92 @@ function isoOffset(daysOffset, hours = 10, minutes = 0) {
   return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:00`;
 }
 
+function hasColumn(db, table, column) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all();
+  return cols.some((c) => c.name === column);
+}
+
+function migrateSchema(db) {
+  if (!hasColumn(db, 'employees', 'uuid')) {
+    db.exec('ALTER TABLE employees ADD COLUMN uuid TEXT;');
+  }
+  if (!hasColumn(db, 'employees', 'position')) {
+    db.exec("ALTER TABLE employees ADD COLUMN position TEXT NOT NULL DEFAULT '';");
+  }
+  if (!hasColumn(db, 'employees', 'department')) {
+    db.exec("ALTER TABLE employees ADD COLUMN department TEXT NOT NULL DEFAULT '';");
+  }
+  if (!hasColumn(db, 'employees', 'supervisor_id')) {
+    db.exec('ALTER TABLE employees ADD COLUMN supervisor_id INTEGER REFERENCES employees(id) ON DELETE SET NULL;');
+  }
+  const missingUuid = db.prepare("SELECT id FROM employees WHERE uuid IS NULL OR uuid = ''").all();
+  const updateUuid = db.prepare('UPDATE employees SET uuid = ? WHERE id = ?');
+  for (const row of missingUuid) {
+    updateUuid.run(crypto.randomUUID(), row.id);
+  }
+
+  if (!hasColumn(db, 'leads', 'assigned_head_id')) {
+    db.exec('ALTER TABLE leads ADD COLUMN assigned_head_id INTEGER REFERENCES employees(id) ON DELETE SET NULL;');
+  }
+  if (!hasColumn(db, 'leads', 'accepted_by_id')) {
+    db.exec('ALTER TABLE leads ADD COLUMN accepted_by_id INTEGER REFERENCES employees(id) ON DELETE SET NULL;');
+  }
+  if (!hasColumn(db, 'leads', 'assigned_at')) {
+    db.exec('ALTER TABLE leads ADD COLUMN assigned_at TEXT;');
+  }
+}
+
+function seedRoles(db, now) {
+  const insertRole = db.prepare(`
+    INSERT OR IGNORE INTO roles (code, label, description, is_system, created_at)
+    VALUES (?, ?, ?, 1, ?)
+  `);
+  insertRole.run('admin', 'Администратор', 'Полный доступ ко всей CRM, сотрудникам, настройкам и интеграциям.', now);
+  insertRole.run('head', 'Руководитель', 'Управление своей командой, клиентами, сделками, задачами и показателями.', now);
+  insertRole.run('manager', 'Менеджер', 'Обработка закреплённых заявок, клиентов, сделок и задач.', now);
+  insertRole.run('employee', 'Сотрудник', 'Доступ только к разрешённым функциям CRM.', now);
+}
+
 function seedIfEmpty(db) {
+  const now = isoOffset(0, 12, 0);
+  seedRoles(db, now);
+
+  // Create blank integration rows if missing (no fake/demo tokens)
+  const intCount = db.prepare('SELECT COUNT(*) AS cnt FROM integrations').get().cnt;
+  if (intCount === 0) {
+    const insertInt = db.prepare(`
+      INSERT INTO integrations (provider, name, is_enabled, config_json, webhook_path, last_event_at, updated_at)
+      VALUES (?, ?, 0, ?, ?, NULL, ?)
+    `);
+    insertInt.run('whatsapp', 'WhatsApp Business Platform', JSON.stringify({
+      phone_number_id: '', business_account_id: '', access_token_enc: '', verify_token: '', app_secret_enc: ''
+    }), '/api/webhooks/whatsapp', now);
+    insertInt.run('instagram', 'Instagram Messaging API (@dasavto_astana)', JSON.stringify({
+      instagram_account_id: 'dasavto_astana', page_id: '', access_token_enc: '', verify_token: '', app_secret_enc: ''
+    }), '/api/webhooks/instagram', now);
+    insertInt.run('telegram', 'Telegram Bot API', JSON.stringify({
+      bot_username: '', bot_token_enc: '', secret_token: ''
+    }), '/api/webhooks/telegram', now);
+    insertInt.run('website', 'Форма заявок сайта DAS AVTO.KZ', JSON.stringify({
+      api_key_enc: '', auto_assign_round_robin: true, allow_public_form: true
+    }), '/api/public/website-lead', now);
+  }
+
+  // Only bootstrap a single administrator account if database has no employees at all
   const countRow = db.prepare('SELECT COUNT(*) AS cnt FROM employees').get();
   if (countRow.cnt > 0) return;
 
-  const now = isoOffset(0, 12, 0);
+  const adminEmail = (process.env.ADMIN_EMAIL || 'admin@dasavto.kz').trim().toLowerCase();
+  const adminPassword = process.env.ADMIN_PASSWORD || 'Admin123!';
+  const adminName = process.env.ADMIN_NAME || 'Администратор';
 
-  const insertEmp = db.prepare(`
-    INSERT INTO employees (name, email, phone, role, password_hash, is_active, can_view_unassigned, can_merge_duplicates, can_export, created_at)
-    VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
-  `);
-
-  const adminId = insertEmp.run('Ерлан Сериков', 'admin@dasavto.kz', '+7 776 999 92 83', 'admin', hashPassword('Admin123!'), 1, 1, 1, isoOffset(-30, 9, 0)).lastInsertRowid;
-  const headId = insertEmp.run('Данияр Кенжебаев', 'head@dasavto.kz', '+7 701 555 12 34', 'head', hashPassword('Head123!'), 1, 1, 1, isoOffset(-25, 9, 0)).lastInsertRowid;
-  const mgr1Id = insertEmp.run('Адилет Нурланов', 'adilet@dasavto.kz', '+7 775 234 56 78', 'manager', hashPassword('Manager123!'), 1, 1, 0, isoOffset(-20, 9, 0)).lastInsertRowid;
-  const mgr2Id = insertEmp.run('Тимур Касымов', 'timur@dasavto.kz', '+7 707 876 54 32', 'manager', hashPassword('Manager123!'), 0, 1, 0, isoOffset(-15, 9, 0)).lastInsertRowid;
-
-  const insertClient = db.prepare(`
-    INSERT INTO clients (
-      full_name, phone, phone_normalized, whatsapp, instagram_handle, telegram_username,
-      city, preferred_car, body_type, car_condition, down_payment_ready, credit_history,
-      assigned_manager_id, source_channel, notes, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-
-  const c1 = insertClient.run(
-    'Азамат Болатов', '+7 701 445 11 22', normalizePhone('+7 701 445 11 22'),
-    '+7 701 445 11 22', 'azamat_astana01', '', 'Астана',
-    'Hyundai Elantra 2022', 'Седан', 'С пробегом', 'Без ПВ', 'Сложная / просрочки',
-    mgr1Id, 'Instagram', 'Увидел Reels с паркинга, интересует автокредит без первоначального взноса.',
-    isoOffset(-4, 14, 10), isoOffset(-1, 16, 20)
-  ).lastInsertRowid;
-
-  const c2 = insertClient.run(
-    'Нурлан Сагынтаев', '+7 777 320 88 99', normalizePhone('+7 777 320 88 99'),
-    '+7 777 320 88 99', '', 'nurlan_ast', 'Астана',
-    'Toyota Alphard 2020', 'Минивэн', 'С пробегом', 'Без ПВ', 'Хорошая',
-    mgr1Id, 'TikTok', 'Семья 5 человек, нужен просторный минивэн в кредит без ПВ.',
-    isoOffset(-3, 11, 30), isoOffset(0, 10, 15)
-  ).lastInsertRowid;
-
-  const c3 = insertClient.run(
-    'Айдос Жумабеков', '+7 705 901 44 55', normalizePhone('+7 705 901 44 55'),
-    '+7 705 901 44 55', 'aidos_zh', '', 'Астана',
-    'Kia K5 2023', 'Седан', 'Новый', 'Есть ПВ', 'Хорошая',
-    mgr2Id, 'Сайт', 'Готов подъехать на ул. Акмешит 15а, 3 этаж на осмотр.',
-    isoOffset(-5, 16, 0), isoOffset(-1, 12, 0)
-  ).lastInsertRowid;
-
-  const c4 = insertClient.run(
-    'Бауыржан Омаров', '+7 747 612 33 44', normalizePhone('+7 747 612 33 44'),
-    '+7 747 612 33 44', '', '', 'Астана',
-    'Hyundai Staria 2024', 'Минивэн', 'Новый', 'Без ПВ', 'Отсутствует',
-    mgr2Id, 'Телефон', 'Звонил на 8776-9999-283, нулевой кредитный рейтинг, подаём в банки-партнёры.',
-    isoOffset(-2, 13, 45), isoOffset(0, 9, 30)
-  ).lastInsertRowid;
-
-  const c5 = insertClient.run(
-    'Мади Есенов', '+7 702 778 90 12', normalizePhone('+7 702 778 90 12'),
-    '+7 702 778 90 12', 'madi_esenov', 'madi_kz', 'Астана',
-    'Chevrolet Cobalt 2023', 'Седан', 'С пробегом', 'Без ПВ', 'Сложная / просрочки',
-    mgr1Id, 'WhatsApp', 'Одобрение получено, авто выдано.',
-    isoOffset(-10, 10, 0), isoOffset(-2, 18, 0)
-  ).lastInsertRowid;
-
-  const c6 = insertClient.run(
-    'Серик Мухамеджанов', '+7 778 510 22 33', normalizePhone('+7 778 510 22 33'),
-    '', '', 'serik_m01', 'Астана',
-    'Kia Carnival 2021', 'Минивэн', 'С пробегом', 'Без ПВ', 'Сложная / просрочки',
-    mgr2Id, 'Telegram', 'Не подошли условия ежемесячного платежа.',
-    isoOffset(-8, 15, 20), isoOffset(-3, 17, 0)
-  ).lastInsertRowid;
-
-  const insertDeal = db.prepare(`
-    INSERT INTO deals (
-      title, client_id, car_brand, car_model, car_year, car_condition, body_type,
-      price_kzt, down_payment_kzt, no_down_payment, credit_history_type,
-      stage, outcome, loss_reason, assigned_manager_id, created_at, updated_at, closed_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-
-  const d1 = insertDeal.run(
-    'Hyundai Elantra — Азамат Болатов', c1, 'Hyundai', 'Elantra', 2022, 'С пробегом', 'Седан',
-    11400000, 0, 1, 'Сложная КИ', 'viewing', 'open', '', mgr1Id, isoOffset(-4, 15, 0), isoOffset(-1, 16, 20), null
-  ).lastInsertRowid;
-
-  const d2 = insertDeal.run(
-    'Toyota Alphard — Нурлан Сагынтаев', c2, 'Toyota', 'Alphard', 2020, 'С пробегом', 'Минивэн',
-    19800000, 0, 1, 'Хорошая КИ', 'credit_application', 'open', '', mgr1Id, isoOffset(-3, 12, 0), isoOffset(0, 10, 15), null
-  ).lastInsertRowid;
-
-  const d3 = insertDeal.run(
-    'Kia K5 — Айдос Жумабеков', c3, 'Kia', 'K5', 2023, 'Новый', 'Седан',
-    15200000, 1500000, 0, 'Хорошая КИ', 'closing', 'open', '', mgr2Id, isoOffset(-5, 16, 30), isoOffset(-1, 12, 0), null
-  ).lastInsertRowid;
-
-  const d4 = insertDeal.run(
-    'Hyundai Staria — Бауыржан Омаров', c4, 'Hyundai', 'Staria', 2024, 'Новый', 'Минивэн',
-    22500000, 0, 1, 'Любая КИ', 'qualification', 'open', '', mgr2Id, isoOffset(-2, 14, 0), isoOffset(0, 9, 30), null
-  ).lastInsertRowid;
-
-  const d5 = insertDeal.run(
-    'Chevrolet Cobalt — Мади Есенов', c5, 'Chevrolet', 'Cobalt', 2023, 'С пробегом', 'Седан',
-    6900000, 0, 1, 'Сложная КИ', 'won', 'won', '', mgr1Id, isoOffset(-10, 11, 0), isoOffset(-2, 18, 0), isoOffset(-2, 18, 0)
-  ).lastInsertRowid;
-
-  const d6 = insertDeal.run(
-    'Kia Carnival — Серик Мухамеджанов', c6, 'Kia', 'Carnival', 2021, 'С пробегом', 'Минивэн',
-    18300000, 0, 1, 'Сложная КИ', 'lost', 'lost', 'Не устроил ежемесячный платёж', mgr2Id, isoOffset(-8, 16, 0), isoOffset(-3, 17, 0), isoOffset(-3, 17, 0)
-  ).lastInsertRowid;
-
-  const insertLead = db.prepare(`
-    INSERT INTO leads (
-      channel, external_id, contact_name, phone, phone_normalized, whatsapp, instagram_handle, telegram_username,
-      car_interest, body_type, car_condition, down_payment_type, credit_history_note, message,
-      status, client_id, duplicate_of_client_id, is_duplicate, assigned_manager_id, deal_id, created_at, updated_at
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-
-  const l1 = insertLead.run(
-    'Instagram', 'ig_dm_8821', 'Азамат Болатов', '+7 701 445 11 22', normalizePhone('+7 701 445 11 22'),
-    '+7 701 445 11 22', 'azamat_astana01', '', 'Hyundai Elantra 2022', 'Седан', 'С пробегом', 'Без ПВ',
-    'Есть старые закрытые просрочки', 'Здравствуйте! Видел белый седан с паркинга, реально без ПВ оформить?',
-    'qualified', c1, null, 0, mgr1Id, d1, isoOffset(-4, 14, 10), isoOffset(-4, 15, 0)
-  ).lastInsertRowid;
-
-  // Active duplicate lead ready to demonstrate Merge workflow
-  const lDup = insertLead.run(
-    'WhatsApp', 'wa_msg_9914', 'Азамат (повторное обращение)', '87014451122', normalizePhone('87014451122'),
-    '87014451122', '', '', 'Hyundai Elantra / Kia K5', 'Седан', 'С пробегом', 'Без ПВ',
-    'Готов приехать сегодня на Акмешит 15а', 'Добрый день! Писал ранее в Instagram, хочу сегодня посмотреть белый седан и уточнить график.',
-    'duplicate_pending', null, c1, 1, mgr1Id, null, isoOffset(0, 11, 5), isoOffset(0, 11, 5)
-  ).lastInsertRowid;
-
-  insertLead.run(
-    'TikTok', 'tt_lead_402', 'Ернар Тлеуов', '+7 708 119 44 00', normalizePhone('+7 708 119 44 00'),
-    '+7 708 119 44 00', '', '', 'Минивэн в наличии (Alphard / Staria)', 'Минивэн', 'Любой', 'Без ПВ',
-    'Плохая КИ, без первоначального взноса', 'Здравствуйте! Увидел ролик в TikTok @dasavto01, какие минивэны сейчас есть без ПВ?',
-    'new', null, null, 0, null, null, isoOffset(0, 11, 40), isoOffset(0, 11, 40)
-  );
-
-  insertLead.run(
-    'Сайт', 'web_form_311', 'Айдос Жумабеков', '+7 705 901 44 55', normalizePhone('+7 705 901 44 55'),
-    '+7 705 901 44 55', 'aidos_zh', '', 'Kia K5 2023', 'Седан', 'Новый', 'Есть ПВ',
-    'Хорошая КИ', 'Оставьте расчёт по Kia K5, готов внести 1.5 млн тенге.',
-    'qualified', c3, null, 0, mgr2Id, d3, isoOffset(-5, 16, 0), isoOffset(-5, 16, 30)
-  );
-
-  insertLead.run(
-    'Telegram', 'tg_user_902', 'Диас Каримов', '+7 771 800 12 19', normalizePhone('+7 771 800 12 19'),
-    '', '', 'dias_ast', 'Седан до 10 млн ₸', 'Седан', 'С пробегом', 'Без ПВ',
-    'Нет кредитной истории', 'Добрый день, интересуют седаны в наличии на Акмешит 15а, первый кредит.',
-    'new', null, null, 0, null, null, isoOffset(0, 10, 50), isoOffset(0, 10, 50)
-  );
-
-  const insertComm = db.prepare(`
-    INSERT INTO communications (client_id, lead_id, deal_id, channel, direction, content, author_id, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-
-  insertComm.run(c1, l1, d1, 'Instagram', 'inbound', 'Здравствуйте! Видел белый седан с паркинга, реально без ПВ оформить?', null, isoOffset(-4, 14, 10));
-  insertComm.run(c1, l1, d1, 'Instagram', 'outbound', 'Добрый день, Азамат! Да, в DAS AVTO.KZ оформляем без ПВ и с любой КИ. Приглашаем на ул. Акмешит 15а, 3 этаж.', mgr1Id, isoOffset(-4, 14, 25));
-  insertComm.run(c1, l1, d1, 'Телефон', 'outbound', 'Созвонились: клиент рассматривает Hyundai Elantra 2022, согласовали показ в салоне.', mgr1Id, isoOffset(-1, 16, 20));
-  insertComm.run(c2, null, d2, 'TikTok', 'inbound', 'Нужен семейный минивэн без ПВ, ориентир Toyota Alphard.', null, isoOffset(-3, 11, 30));
-  insertComm.run(c2, null, d2, 'WhatsApp', 'outbound', 'Отправили видеообзор и предварительный расчёт автокредита по Toyota Alphard.', mgr1Id, isoOffset(0, 10, 15));
-  insertComm.run(c3, null, d3, 'Сайт', 'inbound', 'Оставьте расчёт по Kia K5, готов внести 1.5 млн тенге.', null, isoOffset(-5, 16, 0));
-  insertComm.run(c5, null, d5, 'WhatsApp', 'system', 'Сделка успешно закрыта, автомобиль Chevrolet Cobalt выдан клиенту.', mgr1Id, isoOffset(-2, 18, 0));
-
-  const insertTask = db.prepare(`
-    INSERT INTO tasks (title, task_type, description, due_at, status, priority, client_id, deal_id, assigned_manager_id, created_by_id, completed_at, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `);
-
-  // Overdue tasks
-  insertTask.run('Повторный звонок по одобрению банка (Toyota Alphard)', 'Автокредит', 'Уточнить решение второго банка-партнёра и сообщить сумму платежа.', isoOffset(-1, 14, 0), 'pending', 'high', c2, d2, mgr1Id, headId, null, isoOffset(-2, 10, 0));
-  insertTask.run('Связаться с клиентом по графику осмотра', 'Звонок', 'Подтвердить время визита на ул. Акмешит 15а, 3 этаж.', isoOffset(-1, 17, 30), 'pending', 'high', c4, d4, mgr2Id, mgr2Id, null, isoOffset(-2, 12, 0));
-
-  // Upcoming / today tasks
-  insertTask.run('Показ Hyundai Elantra на крытом паркинге', 'Показ авто', 'Подготовить ключи и расчёт кредита без ПВ.', isoOffset(0, 18, 30), 'pending', 'high', c1, d1, mgr1Id, mgr1Id, null, isoOffset(0, 9, 0));
-  insertTask.run('Подготовка договора выдачи Kia K5', 'Автокредит', 'Проверить документы перед подписанием.', isoOffset(1, 11, 0), 'pending', 'normal', c3, d3, mgr2Id, headId, null, isoOffset(-1, 12, 0));
-  insertTask.run('Отправить подборку минивэнов без ПВ', 'Подборка', 'Отправить видеообзоры Hyundai Staria и Toyota Alphard в WhatsApp.', isoOffset(1, 15, 30), 'pending', 'normal', c4, d4, mgr2Id, mgr2Id, null, isoOffset(0, 9, 45));
-  insertTask.run('Контрольный звонок перед заездом на оформление', 'Звонок', 'Напомнить взять удостоверение личности.', isoOffset(2, 12, 0), 'pending', 'normal', c3, d3, mgr2Id, mgr2Id, null, isoOffset(0, 10, 0));
-
-  // Completed tasks
-  insertTask.run('Первичный звонок и квалификация по КИ', 'Звонок', 'Уточнили бюджет и отсутствие ПВ.', isoOffset(-3, 13, 0), 'completed', 'normal', c1, d1, mgr1Id, mgr1Id, isoOffset(-3, 13, 20), isoOffset(-4, 15, 0));
-  insertTask.run('Выдача автомобиля Chevrolet Cobalt', 'Показ авто', 'Подписан акт приёма-передачи, сделка завершена.', isoOffset(-2, 17, 0), 'completed', 'normal', c5, d5, mgr1Id, adminId, isoOffset(-2, 18, 0), isoOffset(-3, 10, 0));
-
-  // Integrations
-  const insertInt = db.prepare(`
-    INSERT INTO integrations (provider, name, is_enabled, config_json, webhook_path, last_event_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `);
-
-  insertInt.run('whatsapp', 'WhatsApp Business Platform', 1, JSON.stringify({
-    phone_number_id: '104829100452',
-    business_account_id: '88392011420',
-    access_token_enc: encryptSecret('EAAG_DEMO_WHATSAPP_TOKEN_9283'),
-    verify_token: 'dasavto_wa_verify_2026',
-    app_secret_enc: ''
-  }), '/api/webhooks/whatsapp', isoOffset(0, 11, 5), now);
-
-  insertInt.run('instagram', 'Instagram Messaging API (@dasavto_astana)', 1, JSON.stringify({
-    instagram_account_id: 'dasavto_astana',
-    page_id: '178414009283',
-    access_token_enc: encryptSecret('IGQVJ_DEMO_INSTAGRAM_TOKEN_15A'),
-    verify_token: 'dasavto_ig_verify_2026',
-    app_secret_enc: ''
-  }), '/api/webhooks/instagram', isoOffset(-4, 14, 10), now);
-
-  insertInt.run('telegram', 'Telegram Bot API', 1, JSON.stringify({
-    bot_username: '@dasavto_astana_bot',
-    bot_token_enc: encryptSecret('7769999283:AAH_DEMO_TELEGRAM_BOT_TOKEN'),
-    secret_token: 'dasavto_tg_secret_2026'
-  }), '/api/webhooks/telegram', isoOffset(0, 10, 50), now);
-
-  insertInt.run('website', 'Форма заявок сайта DAS AVTO.KZ', 1, JSON.stringify({
-    api_key_enc: encryptSecret('dasavto_web_public_key_2026'),
-    auto_assign_round_robin: true,
-    allow_public_form: true
-  }), '/api/public/website-lead', isoOffset(-5, 16, 0), now);
-
-  // Initial notifications
-  const insertNotif = db.prepare(`
-    INSERT INTO notifications (user_id, type, title, body, entity_type, entity_id, is_read, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, 0, ?)
-  `);
-
-  insertNotif.run(null, 'duplicate_lead', 'Обнаружен возможный дубль клиента', 'Азамат повторно обратился через WhatsApp (87014451122). Совпадение с карточкой клиента Азамат Болатов.', 'lead', lDup, isoOffset(0, 11, 5));
-  insertNotif.run(null, 'new_lead', 'Новая заявка с TikTok @dasavto01', 'Ернар Тлеуов интересуется минивэном без ПВ.', 'lead', 3, isoOffset(0, 11, 40));
-  insertNotif.run(mgr1Id, 'overdue_task', 'Просроченная задача', 'Повторный звонок по одобрению банка (Toyota Alphard).', 'task', 1, isoOffset(0, 9, 0));
+  const adminId = db.prepare(`
+    INSERT INTO employees (uuid, name, email, phone, position, department, supervisor_id, role, password_hash, is_active, can_view_unassigned, can_merge_duplicates, can_export, created_at)
+    VALUES (?, ?, ?, '', 'Администратор CRM', 'Руководство', NULL, 'admin', ?, 1, 1, 1, 1, ?)
+  `).run(crypto.randomUUID(), adminName, adminEmail, hashPassword(adminPassword), now).lastInsertRowid;
 
   db.prepare(`INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details, created_at) VALUES (?, ?, ?, ?, ?, ?)`)
-    .run(adminId, 'system_init', 'system', null, 'Инициализация CRM базы данных DAS AVTO.KZ', now);
+    .run(adminId, 'system_init', 'system', null, 'Чистая инициализация production базы данных DAS AVTO.KZ (без тестовых данных)', now);
 }
 
 module.exports = { createDatabase, DEFAULT_DB_PATH };

@@ -17,7 +17,7 @@ function getAuthenticatedUser(req, db) {
   if (!payload || !payload.userId) return null;
 
   const user = db.prepare(`
-    SELECT id, name, email, phone, role, is_active, can_view_unassigned, can_merge_duplicates, can_export, created_at
+    SELECT id, uuid, name, email, phone, position, department, supervisor_id, role, is_active, can_view_unassigned, can_merge_duplicates, can_export, created_at
     FROM employees
     WHERE id = ?
   `).get(payload.userId);
@@ -27,7 +27,16 @@ function getAuthenticatedUser(req, db) {
 }
 
 function isManagerRestricted(user) {
-  return user.role === 'manager';
+  return user.role === 'manager' || user.role === 'employee';
+}
+
+function getTeamMemberIds(db, user) {
+  if (user.role === 'admin') return null; // unrestricted
+  if (user.role === 'head') {
+    const reports = db.prepare('SELECT id FROM employees WHERE supervisor_id = ?').all(user.id).map((r) => r.id);
+    return [user.id, ...reports];
+  }
+  return [user.id];
 }
 
 function canAccessManagerEntity(user, assignedManagerId, allowUnassigned = false) {
@@ -41,5 +50,6 @@ module.exports = {
   SESSION_COOKIE,
   getAuthenticatedUser,
   isManagerRestricted,
+  getTeamMemberIds,
   canAccessManagerEntity
 };

@@ -4,17 +4,19 @@ import { icon } from '../icons.js';
 const ROLE_LABELS = {
   admin: 'Администратор',
   head: 'Руководитель',
-  manager: 'Менеджер'
+  manager: 'Менеджер',
+  employee: 'Сотрудник'
 };
 
 export async function renderEmployees(container, ctx) {
   const { employees } = await api('/api/employees');
   const isAdmin = ctx.user.role === 'admin';
+  const heads = employees.filter((e) => e.role === 'admin' || e.role === 'head');
 
   container.innerHTML = `
     <div class="section-header">
       <div>
-        <div class="eyebrow">Ролевая модель доступа и команда</div>
+        <div class="eyebrow">Ролевая модель доступа, отделы и команда</div>
         <h1 class="page-title">Сотрудники</h1>
       </div>
       ${isAdmin ? `<button class="btn btn-primary" id="btn-add-emp">${icon('plus', 15)} Добавить сотрудника</button>` : ''}
@@ -27,11 +29,11 @@ export async function renderEmployees(container, ctx) {
       </div>
       <div class="card">
         <div class="eyebrow">Руководитель</div>
-        <div style="font-size: 13px; color: var(--text-secondary); margin-top: 6px;">Просмотр всех заявок, сделок, задач и аналитики эффективности менеджеров.</div>
+        <div style="font-size: 13px; color: var(--text-secondary); margin-top: 6px;">Просмотр своей команды, их клиентов, сделок, задач и показателей эффективности.</div>
       </div>
       <div class="card">
-        <div class="eyebrow">Менеджер</div>
-        <div style="font-size: 13px; color: var(--text-secondary); margin-top: 6px;">Работа только со своими клиентами и задачами (с гибкой настройкой прав на свободные заявки).</div>
+        <div class="eyebrow">Менеджер / Сотрудник</div>
+        <div style="font-size: 13px; color: var(--text-secondary); margin-top: 6px;">Работа только с закреплёнными заявками, клиентами и задачами по выданным правам.</div>
       </div>
     </div>
 
@@ -39,33 +41,47 @@ export async function renderEmployees(container, ctx) {
       <table class="crm-table">
         <thead>
           <tr>
-            <th>Сотрудник</th>
+            <th>ФИО / Должность</th>
             <th>Email / Телефон</th>
-            <th>Роль</th>
-            <th>Права доступа</th>
+            <th>Роль / Отдел</th>
+            <th>Руководитель</th>
+            <th>Показатели</th>
             <th>Статус</th>
             ${isAdmin ? '<th>Управление</th>' : ''}
           </tr>
         </thead>
         <tbody>
-          ${employees.map((e) => `
+          ${employees.length === 0 ? `
+            <tr><td colspan="${isAdmin ? 7 : 6}" style="text-align: center; padding: 32px; color: var(--text-muted);">Сотрудники пока не добавлены. Нажмите «Добавить сотрудника».</td></tr>
+          ` : employees.map((e) => `
             <tr>
-              <td><strong>${escapeHtml(e.name)}</strong></td>
+              <td>
+                <strong>${escapeHtml(e.name)}</strong>
+                <div style="font-size: 12px; color: var(--text-secondary);">${escapeHtml(e.position || '—')}</div>
+                <div style="font-size: 11px; color: var(--text-muted);">С ${e.created_at ? formatDateTime(e.created_at) : '—'}</div>
+              </td>
               <td>
                 <div>${escapeHtml(e.email)}</div>
                 <div style="font-size: 12px; color: var(--text-muted);">${escapeHtml(e.phone || '—')}</div>
               </td>
-              <td><span class="pill ${e.role === 'admin' ? 'pill-solid' : ''}">${escapeHtml(ROLE_LABELS[e.role] || e.role)}</span></td>
+              <td>
+                <span class="pill ${e.role === 'admin' ? 'pill-solid' : ''}">${escapeHtml(ROLE_LABELS[e.role] || e.role)}</span>
+                ${e.department ? `<div style="font-size: 12px; color: var(--text-muted); margin-top: 4px;">${escapeHtml(e.department)}</div>` : ''}
+              </td>
+              <td style="font-size: 13px; color: var(--text-secondary);">${escapeHtml(e.supervisor_name || '—')}</td>
               <td style="font-size: 12px; color: var(--text-secondary);">
-                <div>Свободные заявки: <strong>${e.can_view_unassigned ? 'Да' : 'Нет'}</strong></div>
-                <div>Слияние дубликатов: <strong>${e.can_merge_duplicates ? 'Да' : 'Нет'}</strong></div>
+                <div>Заявок: <strong>${e.leads_count || 0}</strong></div>
+                <div>Успешных сделок: <strong>${e.won_deals_count || 0}</strong></div>
               </td>
               <td>
                 <span class="pill ${e.is_active ? 'pill-dashed' : 'pill-muted'}">${e.is_active ? 'Активен' : 'Отключён'}</span>
               </td>
               ${isAdmin ? `
                 <td>
-                  <button class="btn btn-secondary btn-sm" data-edit-emp="${e.id}">Настроить</button>
+                  <div style="display: flex; flex-direction: column; gap: 6px; align-items: flex-start;">
+                    <button class="btn btn-secondary btn-sm" data-edit-emp="${e.id}">Настроить</button>
+                    ${e.id !== ctx.user.id ? `<button class="btn btn-ghost btn-sm" style="color: #f87171;" data-delete-emp="${e.id}">Удалить</button>` : ''}
+                  </div>
                 </td>
               ` : ''}
             </tr>
@@ -77,27 +93,81 @@ export async function renderEmployees(container, ctx) {
 
   if (!isAdmin) return;
 
-  container.querySelector('#btn-add-emp')?.addEventListener('click', () => openEmployeeModal(null, ctx));
+  container.querySelector('#btn-add-emp')?.addEventListener('click', () => openEmployeeModal(null, heads, ctx));
   container.querySelectorAll('[data-edit-emp]').forEach((btn) => {
     btn.addEventListener('click', () => {
       const emp = employees.find((x) => x.id === Number(btn.dataset.editEmp));
-      if (emp) openEmployeeModal(emp, ctx);
+      if (emp) openEmployeeModal(emp, heads, ctx);
+    });
+  });
+  container.querySelectorAll('[data-delete-emp]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const emp = employees.find((x) => x.id === Number(btn.dataset.deleteEmp));
+      if (emp) openDeleteEmployeeModal(emp, employees, ctx);
     });
   });
 }
 
-function openEmployeeModal(emp, ctx) {
+function openDeleteEmployeeModal(emp, employees, ctx) {
+  const others = employees.filter((x) => x.id !== emp.id && x.is_active);
+  ctx.openModal(`Удаление сотрудника: ${emp.name}`, `
+    <form id="delete-emp-form">
+      <p style="color: var(--text-secondary); margin-top: 0;">
+        Подтвердите удаление учётной записи <strong>${escapeHtml(emp.name)}</strong> (${escapeHtml(emp.email)}).
+        Чтобы не потерять активные заявки, клиентов и сделки, выберите нового ответственного сотрудника:
+      </p>
+      <div class="field">
+        <label>Переназначить активные заявки и сделки</label>
+        <select name="reassign_to_id" class="select">
+          <option value="">Оставить без ответственного</option>
+          ${others.map((o) => `<option value="${o.id}">${escapeHtml(o.name)} (${escapeHtml(ROLE_LABELS[o.role] || o.role)})</option>`).join('')}
+        </select>
+      </div>
+      <div style="display: flex; justify-content: flex-end; gap: 10px;">
+        <button type="button" class="btn btn-ghost" id="cancel-del-emp">Отмена</button>
+        <button type="submit" class="btn btn-primary" style="background: #dc2626; border-color: #dc2626; color: #fff;">Удалить сотрудника</button>
+      </div>
+    </form>
+  `, (modalEl) => {
+    modalEl.querySelector('#cancel-del-emp').addEventListener('click', () => ctx.closeModal());
+    modalEl.querySelector('#delete-emp-form').addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const reassignTo = new FormData(e.target).get('reassign_to_id');
+      const qs = reassignTo ? `?reassign_to_id=${encodeURIComponent(reassignTo)}` : '';
+      try {
+        await api(`/api/employees/${emp.id}${qs}`, { method: 'DELETE' });
+        ctx.closeModal();
+        ctx.toast('Сотрудник удалён');
+        ctx.refresh();
+      } catch (err) {
+        ctx.toast(err.message, true);
+      }
+    });
+  });
+}
+
+function openEmployeeModal(emp, heads, ctx) {
   const isEdit = Boolean(emp);
-  ctx.openModal(isEdit ? `Настройка доступа: ${emp.name}` : 'Новый сотрудник', `
+  ctx.openModal(isEdit ? `Настройка сотрудника: ${emp.name}` : 'Новый сотрудник', `
     <form id="emp-form">
       <div class="grid-2">
         <div class="field">
-          <label>Имя и фамилия</label>
+          <label>ФИО</label>
           <input name="name" class="input" value="${escapeHtml(emp?.name || '')}" required>
         </div>
         <div class="field">
           <label>Телефон</label>
           <input name="phone" class="input" value="${escapeHtml(emp?.phone || '')}" placeholder="+7 776 ...">
+        </div>
+      </div>
+      <div class="grid-2">
+        <div class="field">
+          <label>Должность</label>
+          <input name="position" class="input" value="${escapeHtml(emp?.position || '')}" placeholder="Например: Старший менеджер">
+        </div>
+        <div class="field">
+          <label>Отдел</label>
+          <input name="department" class="input" value="${escapeHtml(emp?.department || '')}" placeholder="Например: Отдел продаж">
         </div>
       </div>
       ${!isEdit ? `
@@ -113,12 +183,22 @@ function openEmployeeModal(emp, ctx) {
             <option value="manager" ${emp?.role === 'manager' ? 'selected' : ''}>Менеджер</option>
             <option value="head" ${emp?.role === 'head' ? 'selected' : ''}>Руководитель</option>
             <option value="admin" ${emp?.role === 'admin' ? 'selected' : ''}>Администратор</option>
+            <option value="employee" ${emp?.role === 'employee' ? 'selected' : ''}>Сотрудник</option>
           </select>
         </div>
         <div class="field">
-          <label>${isEdit ? 'Новый пароль (необязательно)' : 'Пароль'}</label>
-          <input name="password" type="password" class="input" ${isEdit ? '' : 'required'} placeholder="Минимум 6 символов">
+          <label>Руководитель</label>
+          <select name="supervisor_id" class="select">
+            <option value="">Не назначен</option>
+            ${heads.filter((h) => !emp || h.id !== emp.id).map((h) =>
+              `<option value="${h.id}" ${emp?.supervisor_id === h.id ? 'selected' : ''}>${escapeHtml(h.name)}</option>`
+            ).join('')}
+          </select>
         </div>
+      </div>
+      <div class="field">
+        <label>${isEdit ? 'Новый пароль (необязательно)' : 'Пароль'}</label>
+        <input name="password" type="password" class="input" ${isEdit ? '' : 'required'} placeholder="Минимум 6 символов">
       </div>
       <div class="card" style="margin-bottom: 16px; padding: 12px;">
         <div class="eyebrow" style="margin-bottom: 8px;">Гранулярные права</div>
@@ -146,26 +226,36 @@ function openEmployeeModal(emp, ctx) {
     modalEl.querySelector('#cancel-emp').addEventListener('click', () => ctx.closeModal());
     modalEl.querySelector('#emp-form').addEventListener('submit', async (e) => {
       e.preventDefault();
+      const submitBtn = e.target.querySelector('button[type="submit"]');
+      if (submitBtn) submitBtn.disabled = true;
       const fd = new FormData(e.target);
       const body = {
         name: fd.get('name'),
         phone: fd.get('phone'),
+        position: fd.get('position'),
+        department: fd.get('department'),
+        supervisor_id: fd.get('supervisor_id') ? Number(fd.get('supervisor_id')) : null,
         role: fd.get('role'),
         can_view_unassigned: fd.get('can_view_unassigned') === 'on',
         can_merge_duplicates: fd.get('can_merge_duplicates') === 'on'
       };
       if (fd.get('password')) body.password = fd.get('password');
-      if (isEdit) {
-        body.is_active = fd.get('is_active') === 'on';
-        await api(`/api/employees/${emp.id}`, { method: 'PATCH', body });
-        ctx.toast('Данные сотрудника обновлены');
-      } else {
-        body.email = fd.get('email');
-        await api('/api/employees', { method: 'POST', body });
-        ctx.toast('Сотрудник добавлен');
+      try {
+        if (isEdit) {
+          body.is_active = fd.get('is_active') === 'on';
+          await api(`/api/employees/${emp.id}`, { method: 'PATCH', body });
+          ctx.toast('Данные сотрудника обновлены');
+        } else {
+          body.email = fd.get('email');
+          await api('/api/employees', { method: 'POST', body });
+          ctx.toast('Сотрудник добавлен');
+        }
+        ctx.closeModal();
+        ctx.refresh();
+      } catch (err) {
+        ctx.toast(err.message, true);
+        if (submitBtn) submitBtn.disabled = false;
       }
-      ctx.closeModal();
-      ctx.refresh();
     });
   });
 }

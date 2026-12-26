@@ -23,7 +23,8 @@ const NAV_ITEMS = [
 const ROLE_TEXT = {
   admin: 'Администратор',
   head: 'Руководитель',
-  manager: 'Менеджер'
+  manager: 'Менеджер',
+  employee: 'Сотрудник'
 };
 
 const appEl = document.getElementById('app');
