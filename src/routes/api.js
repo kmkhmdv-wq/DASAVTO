@@ -340,6 +340,38 @@ function createApiHandler(db) {
         return sendJson(res, 201, result);
       }
 
+      if (pathname === '/api/leads/bulk-delete' && method === 'POST') {
+        if (user.role !== 'admin') {
+          return sendJson(res, 403, { error: 'Только Администратор может массово удалять заявки' });
+        }
+        const { body } = await readJsonBody(req);
+        const leadIds = Array.isArray(body.lead_ids) ? body.lead_ids.map(Number).filter(Boolean) : [];
+        if (leadIds.length === 0) return sendJson(res, 400, { error: 'Не выбраны заявки' });
+        const now = nowLocalIso();
+        const getLead = db.prepare('SELECT id, contact_name, external_id FROM leads WHERE id = ?');
+        const updLead = db.prepare('UPDATE leads SET deleted_at = ?, deleted_by_id = ?, updated_at = ? WHERE id = ?');
+        const insAudit = db.prepare('INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details, created_at) VALUES (?, ?, ?, ?, ?, ?)');
+        const hasSb = Boolean(getSupabaseConfig());
+
+        let deletedCount = 0;
+        for (const lid of leadIds) {
+          const row = getLead.get(lid);
+          if (!row) continue;
+          updLead.run(now, user.id, now, lid);
+          if (hasSb && row.external_id && String(row.external_id).startsWith('sb_')) {
+            const sbId = String(row.external_id).slice(3);
+            try {
+              await sbDelete('website_leads', `id=eq.${encodeURIComponent(sbId)}`);
+            } catch (sbErr) {
+              console.error('Supabase bulk lead delete error:', sbErr.message);
+            }
+          }
+          insAudit.run(user.id, 'soft_delete', 'lead', lid, `Заявка #${lid} (${row.contact_name}) массово удалена`, now);
+          deletedCount += 1;
+        }
+        return sendJson(res, 200, { ok: true, count: deletedCount });
+      }
+
       if (pathname === '/api/leads/bulk-assign' && method === 'POST') {
         if (user.role !== 'admin' && user.role !== 'head') {
           return sendJson(res, 403, { error: 'Недостаточно прав для массового назначения заявок' });

@@ -80,6 +80,7 @@ export async function renderLeads(container, ctx) {
             ${employees.filter((e) => e.is_active).map((e) => `<option value="${e.id}">${escapeHtml(e.name)}</option>`).join('')}
           </select>
           <button class="btn btn-primary btn-sm" id="bulk-assign-btn">Назначить</button>
+          ${ctx.user.role === 'admin' ? '<button class="btn btn-ghost btn-sm" style="color: #f87171; border: 1px solid rgba(248,113,113,0.4);" id="bulk-delete-btn">Удалить выбранные</button>' : ''}
         </div>
       </div>
     ` : ''}
@@ -227,6 +228,37 @@ export async function renderLeads(container, ctx) {
       } catch (err) {
         ctx.toast(err.message, true);
       }
+    });
+    container.querySelector('#bulk-delete-btn')?.addEventListener('click', () => {
+      const selected = rowChecks.filter((c) => c.checked).map((c) => Number(c.value));
+      if (selected.length === 0) return;
+      ctx.openModal(`Массовое удаление заявок (${selected.length})`, `
+        <p style="color: var(--text-secondary); margin-top: 0;">
+          Вы действительно хотите удалить выбранные заявки (${selected.length} шт.)?
+        </p>
+        <p style="font-size: 12px; color: var(--text-muted);">
+          Заявки будут перемещены в «Корзина» и удалены из синхронизации Supabase.
+        </p>
+        <div style="display: flex; justify-content: flex-end; gap: 10px;">
+          <button class="btn btn-ghost" id="cancel-bulk-del">Отмена</button>
+          <button class="btn btn-primary" style="background: #dc2626; border-color: #dc2626; color: #fff;" id="confirm-bulk-del">Удалить все выбранные</button>
+        </div>
+      `, (modalEl) => {
+        modalEl.querySelector('#cancel-bulk-del').addEventListener('click', () => ctx.closeModal());
+        modalEl.querySelector('#confirm-bulk-del').addEventListener('click', async () => {
+          try {
+            const res = await api('/api/leads/bulk-delete', {
+              method: 'POST',
+              body: { lead_ids: selected }
+            });
+            ctx.closeModal();
+            ctx.toast(`Удалено заявок: ${res.count}`);
+            ctx.refresh();
+          } catch (err) {
+            ctx.toast(err.message, true);
+          }
+        });
+      });
     });
   }
 
