@@ -11,7 +11,7 @@ const {
 } = require('../utils/crypto');
 const { SESSION_COOKIE, resolveAuthenticatedUser, canAccessManagerEntity } = require('../middleware/auth');
 const { nowLocalIso, ingestInboundLead, mergeLeadIntoClient, convertLeadToDeal } = require('../services/leadIngestion');
-const { saveWebsiteLeadToSupabase, listWebsiteLeadsFromSupabase } = require('../services/supabase');
+const { saveWebsiteLeadToSupabase, listWebsiteLeadsFromSupabase, getSupabaseConfig, sbDelete } = require('../services/supabase');
 const { sendTelegramLeadNotification } = require('../services/telegram');
 
 const SECRET_KEYS = ['access_token', 'app_secret', 'bot_token', 'api_key'];
@@ -438,6 +438,14 @@ function createApiHandler(db) {
         if (!lead) return sendJson(res, 404, { error: 'Заявка не найдена' });
         const now = nowLocalIso();
         db.prepare('UPDATE leads SET deleted_at = ?, deleted_by_id = ?, updated_at = ? WHERE id = ?').run(now, user.id, now, leadId);
+        if (lead.external_id && String(lead.external_id).startsWith('sb_') && getSupabaseConfig()) {
+          const sbId = String(lead.external_id).slice(3);
+          try {
+            await sbDelete('website_leads', `id=eq.${encodeURIComponent(sbId)}`);
+          } catch (sbErr) {
+            console.error('Supabase lead delete error:', sbErr.message);
+          }
+        }
         db.prepare('INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details, created_at) VALUES (?, ?, ?, ?, ?, ?)')
           .run(user.id, 'soft_delete', 'lead', leadId, `Заявка #${leadId} (${lead.contact_name}) перемещена в корзину`, now);
         return sendJson(res, 200, { ok: true });
