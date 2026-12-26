@@ -401,6 +401,35 @@ function createApiHandler(db) {
         return sendJson(res, 200, { lead: db.prepare('SELECT * FROM leads WHERE id = ?').get(leadId) });
       }
 
+      if (leadMatch && method === 'DELETE') {
+        if (user.role !== 'admin') {
+          return sendJson(res, 403, { error: 'Только Администратор может удалять заявки' });
+        }
+        const leadId = Number(leadMatch[1]);
+        const lead = db.prepare('SELECT * FROM leads WHERE id = ?').get(leadId);
+        if (!lead) return sendJson(res, 404, { error: 'Заявка не найдена' });
+        const now = nowLocalIso();
+        db.prepare('UPDATE leads SET deleted_at = ?, deleted_by_id = ?, updated_at = ? WHERE id = ?').run(now, user.id, now, leadId);
+        db.prepare('INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+          .run(user.id, 'soft_delete', 'lead', leadId, `Заявка #${leadId} (${lead.contact_name}) перемещена в корзину`, now);
+        return sendJson(res, 200, { ok: true });
+      }
+
+      const leadRestoreMatch = pathname.match(/^\/api\/leads\/(\d+)\/restore$/);
+      if (leadRestoreMatch && method === 'POST') {
+        if (user.role !== 'admin') {
+          return sendJson(res, 403, { error: 'Только Администратор может восстанавливать заявки' });
+        }
+        const leadId = Number(leadRestoreMatch[1]);
+        const lead = db.prepare('SELECT * FROM leads WHERE id = ?').get(leadId);
+        if (!lead) return sendJson(res, 404, { error: 'Заявка не найдена' });
+        const now = nowLocalIso();
+        db.prepare('UPDATE leads SET deleted_at = NULL, deleted_by_id = NULL, updated_at = ? WHERE id = ?').run(now, leadId);
+        db.prepare('INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+          .run(user.id, 'restore', 'lead', leadId, `Заявка #${leadId} (${lead.contact_name}) восстановлена из корзины`, now);
+        return sendJson(res, 200, { ok: true });
+      }
+
       const leadMergeMatch = pathname.match(/^\/api\/leads\/(\d+)\/merge$/);
       if (leadMergeMatch && method === 'POST') {
         const leadId = Number(leadMergeMatch[1]);
@@ -908,6 +937,62 @@ function createApiHandler(db) {
         return sendJson(res, 200, { ok: true });
       }
 
+      if (pathname === '/api/trash' && method === 'GET') {
+        if (user.role !== 'admin') {
+          return sendJson(res, 403, { error: 'Только Администратор имеет доступ к корзине' });
+        }
+        const deletedLeads = db.prepare(`
+          SELECT l.id, l.contact_name, l.phone, l.channel, l.car_interest, l.deleted_at,
+                 e.name AS deleted_by_name
+          FROM leads l
+          LEFT JOIN employees e ON e.id = l.deleted_by_id
+          WHERE l.deleted_at IS NOT NULL
+          ORDER BY l.deleted_at DESC
+        `).all();
+        const deletedClients = db.prepare(`
+          SELECT c.id, c.full_name, c.phone, c.preferred_car, c.deleted_at,
+                 e.name AS deleted_by_name,
+                 (SELECT COUNT(*) FROM deals d WHERE d.client_id = c.id) AS deals_count,
+                 (SELECT COUNT(*) FROM tasks t WHERE t.client_id = c.id) AS tasks_count,
+                 (SELECT COUNT(*) FROM communications cm WHERE cm.client_id = c.id) AS comms_count
+          FROM clients c
+          LEFT JOIN employees e ON e.id = c.deleted_by_id
+          WHERE c.deleted_at IS NOT NULL
+          ORDER BY c.deleted_at DESC
+        `).all();
+        return sendJson(res, 200, { leads: deletedLeads, clients: deletedClients });
+      }
+
+      const clientRestoreMatch = pathname.match(/^\/api\/clients\/(\d+)\/restore$/);
+      if (clientRestoreMatch && method === 'POST') {
+        if (user.role !== 'admin') {
+          return sendJson(res, 403, { error: 'Только Администратор может восстанавливать клиентов' });
+        }
+        const clientId = Number(clientRestoreMatch[1]);
+        const client = db.prepare('SELECT * FROM clients WHERE id = ?').get(clientId);
+        if (!client) return sendJson(res, 404, { error: 'Клиент не найден' });
+        const now = nowLocalIso();
+        db.prepare('UPDATE clients SET deleted_at = NULL, deleted_by_id = NULL, updated_at = ? WHERE id = ?').run(now, clientId);
+        db.prepare('INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+          .run(user.id, 'restore', 'client', clientId, `Клиент #${clientId} (${client.full_name}) восстановлен из корзины`, now);
+        return sendJson(res, 200, { ok: true });
+      }
+
+      const clientMatchDelete = pathname.match(/^\/api\/clients\/(\d+)$/);
+      if (clientMatchDelete && method === 'DELETE') {
+        if (user.role !== 'admin') {
+          return sendJson(res, 403, { error: 'Только Администратор может удалять клиентов' });
+        }
+        const clientId = Number(clientMatchDelete[1]);
+        const client = db.prepare('SELECT * FROM clients WHERE id = ?').get(clientId);
+        if (!client) return sendJson(res, 404, { error: 'Клиент не найден' });
+        const now = nowLocalIso();
+        db.prepare('UPDATE clients SET deleted_at = ?, deleted_by_id = ?, updated_at = ? WHERE id = ?').run(now, user.id, now, clientId);
+        db.prepare('INSERT INTO audit_logs (user_id, action, entity_type, entity_id, details, created_at) VALUES (?, ?, ?, ?, ?, ?)')
+          .run(user.id, 'soft_delete', 'client', clientId, `Клиент #${clientId} (${client.full_name}) перемещён в корзину`, now);
+        return sendJson(res, 200, { ok: true });
+      }
+
       // --- ANALYTICS ---
       if (pathname === '/api/analytics' && method === 'GET') {
         return sendJson(res, 200, buildAnalyticsData(db, user));
@@ -1116,7 +1201,7 @@ function extractTelegramLead(body) {
 
 // --- SCOPED QUERIES ---
 function listLeads(db, user, searchParams) {
-  const conditions = [];
+  const conditions = ['l.deleted_at IS NULL'];
   const params = [];
 
   if (user.role === 'manager') {
@@ -1170,7 +1255,7 @@ function listLeads(db, user, searchParams) {
 }
 
 function listClients(db, user, searchParams) {
-  const conditions = [];
+  const conditions = ['c.deleted_at IS NULL'];
   const params = [];
 
   if (user.role === 'manager') {

@@ -5,7 +5,7 @@ import { renderLeads } from './views/leads.js';
 import { renderClients, renderClientDrawer } from './views/clients.js';
 import { renderDeals, renderFunnel } from './views/deals.js';
 import { renderTasks, renderCalendar } from './views/tasks.js';
-import { renderEmployees, renderSettings } from './views/admin.js';
+import { renderEmployees, renderSettings, renderTrash } from './views/admin.js';
 
 const NAV_ITEMS = [
   { key: 'dashboard', label: 'Главная', icon: 'home' },
@@ -17,6 +17,7 @@ const NAV_ITEMS = [
   { key: 'calendar', label: 'Календарь', icon: 'calendar' },
   { key: 'employees', label: 'Сотрудники', icon: 'shield' },
   { key: 'analytics', label: 'Аналитика', icon: 'chart' },
+  { key: 'trash', label: 'Корзина', icon: 'trash' },
   { key: 'settings', label: 'Настройки и интеграции', icon: 'settings' }
 ];
 
@@ -369,6 +370,7 @@ const ctx = {
       else if (this.route === 'calendar') await renderCalendar(contentEl, this);
       else if (this.route === 'employees') await renderEmployees(contentEl, this);
       else if (this.route === 'analytics') await renderAnalytics(contentEl, this);
+      else if (this.route === 'trash') await renderTrash(contentEl, this);
       else if (this.route === 'settings') await renderSettings(contentEl, this);
     } catch (err) {
       contentEl.innerHTML = `<div class="card"><strong>Ошибка:</strong> ${escapeHtml(err.message)}</div>`;

@@ -162,6 +162,7 @@ export async function renderLeads(container, ctx) {
                     <button class="btn btn-ghost btn-sm" data-take-lead="${l.id}">Взять в работу</button>
                   ` : ''}
                   <button class="btn btn-ghost btn-sm" data-lead-history="${l.id}">История назначений</button>
+                  ${ctx.user.role === 'admin' ? `<button class="btn btn-ghost btn-sm" style="color: #f87171;" data-delete-lead="${l.id}">Удалить</button>` : ''}
                 </div>
               </td>
             </tr>
@@ -253,6 +254,37 @@ export async function renderLeads(container, ctx) {
       } catch (err) {
         ctx.toast(err.message, true);
       }
+    });
+  });
+
+  container.querySelectorAll('[data-delete-lead]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const lead = filteredLeads.find((x) => x.id === Number(btn.dataset.deleteLead));
+      if (!lead) return;
+      ctx.openModal(`Удаление заявки #${lead.id}`, `
+        <p style="color: var(--text-secondary); margin-top: 0;">
+          Вы действительно хотите переместить в корзину заявку <strong>${escapeHtml(lead.contact_name)}</strong> (${escapeHtml(lead.phone || 'без телефона')})?
+        </p>
+        <p style="font-size: 12px; color: var(--text-muted);">
+          Карточка исчезнет из списков и отчётов, но её можно будет восстановить из раздела «Корзина». Связанные сделки, задачи и переписка сохранятся.
+        </p>
+        <div style="display: flex; justify-content: flex-end; gap: 10px;">
+          <button class="btn btn-ghost" id="cancel-del-lead">Отмена</button>
+          <button class="btn btn-primary" style="background: #dc2626; border-color: #dc2626; color: #fff;" id="confirm-del-lead">Переместить в корзину</button>
+        </div>
+      `, (modalEl) => {
+        modalEl.querySelector('#cancel-del-lead').addEventListener('click', () => ctx.closeModal());
+        modalEl.querySelector('#confirm-del-lead').addEventListener('click', async () => {
+          try {
+            await api(`/api/leads/${lead.id}`, { method: 'DELETE' });
+            ctx.closeModal();
+            ctx.toast('Заявка перемещена в корзину');
+            ctx.refresh();
+          } catch (err) {
+            ctx.toast(err.message, true);
+          }
+        });
+      });
     });
   });
 

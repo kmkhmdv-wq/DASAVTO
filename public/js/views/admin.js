@@ -260,6 +260,93 @@ function openEmployeeModal(emp, heads, ctx) {
   });
 }
 
+export async function renderTrash(container, ctx) {
+  if (ctx.user.role !== 'admin') {
+    container.innerHTML = `<div class="card"><strong>Доступ ограничен:</strong> раздел «Корзина» доступен только Администратору.</div>`;
+    return;
+  }
+  const { leads, clients } = await api('/api/trash');
+
+  container.innerHTML = `
+    <div class="section-header">
+      <div>
+        <div class="eyebrow">Мягкое удаление и восстановление данных</div>
+        <h1 class="page-title">Корзина</h1>
+      </div>
+    </div>
+
+    <div class="card" style="margin-bottom: 18px;">
+      <h2 style="font-size: 16px; margin: 0 0 12px 0;">Удалённые заявки (${leads.length})</h2>
+      ${leads.length === 0 ? `<div style="color: var(--text-muted); font-size: 13px;">Корзина заявок пуста.</div>` : `
+        <div class="table-wrap">
+          <table class="crm-table">
+            <thead>
+              <tr><th>Заявка</th><th>Контакт</th><th>Удалена</th><th>Действие</th></tr>
+            </thead>
+            <tbody>
+              ${leads.map((l) => `
+                <tr>
+                  <td><strong>#${l.id} ${escapeHtml(l.contact_name)}</strong><div style="font-size: 12px; color: var(--text-muted);">${escapeHtml(l.channel)} • ${escapeHtml(l.car_interest || '—')}</div></td>
+                  <td>${escapeHtml(l.phone || '—')}</td>
+                  <td style="font-size: 12px; color: var(--text-secondary);">${l.deleted_at ? formatDateTime(l.deleted_at) : '—'}<div style="color: var(--text-muted);">${escapeHtml(l.deleted_by_name || '—')}</div></td>
+                  <td><button class="btn btn-secondary btn-sm" data-restore-lead="${l.id}">Восстановить</button></td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      `}
+    </div>
+
+    <div class="card">
+      <h2 style="font-size: 16px; margin: 0 0 12px 0;">Удалённые клиенты (${clients.length})</h2>
+      ${clients.length === 0 ? `<div style="color: var(--text-muted); font-size: 13px;">Корзина клиентов пуста.</div>` : `
+        <div class="table-wrap">
+          <table class="crm-table">
+            <thead>
+              <tr><th>Клиент</th><th>Связи</th><th>Удалён</th><th>Действие</th></tr>
+            </thead>
+            <tbody>
+              ${clients.map((c) => `
+                <tr>
+                  <td><strong>${escapeHtml(c.full_name)}</strong><div style="font-size: 12px; color: var(--text-muted);">${escapeHtml(c.phone || '—')}</div></td>
+                  <td style="font-size: 12px; color: var(--text-secondary);">Сделок: ${c.deals_count} • Задач: ${c.tasks_count} • Сообщений: ${c.comms_count}</td>
+                  <td style="font-size: 12px; color: var(--text-secondary);">${c.deleted_at ? formatDateTime(c.deleted_at) : '—'}<div style="color: var(--text-muted);">${escapeHtml(c.deleted_by_name || '—')}</div></td>
+                  <td><button class="btn btn-secondary btn-sm" data-restore-client="${c.id}">Восстановить</button></td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+        </div>
+      `}
+    </div>
+  `;
+
+  container.querySelectorAll('[data-restore-lead]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      try {
+        await api(`/api/leads/${btn.dataset.restoreLead}/restore`, { method: 'POST', body: {} });
+        ctx.toast('Заявка восстановлена');
+        ctx.refresh();
+      } catch (err) {
+        ctx.toast(err.message, true);
+      }
+    });
+  });
+
+  container.querySelectorAll('[data-restore-client]').forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      try {
+        await api(`/api/clients/${btn.dataset.restoreClient}/restore`, { method: 'POST', body: {} });
+        ctx.toast('Клиент восстановлен');
+        ctx.refresh();
+      } catch (err) {
+        ctx.toast(err.message, true);
+      }
+    });
+  });
+}
+
 export async function renderSettings(container, ctx) {
   if (ctx.user.role === 'manager') {
     container.innerHTML = `

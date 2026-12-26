@@ -71,7 +71,9 @@ function initSchema(db) {
       source_channel TEXT NOT NULL DEFAULT 'Instagram',
       notes TEXT NOT NULL DEFAULT '',
       created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
+      updated_at TEXT NOT NULL,
+      deleted_at TEXT,
+      deleted_by_id INTEGER REFERENCES employees(id) ON DELETE SET NULL
     );
 
     CREATE INDEX IF NOT EXISTS idx_clients_phone_norm ON clients(phone_normalized);
@@ -131,7 +133,9 @@ function initSchema(db) {
       assigned_at TEXT,
       deal_id INTEGER REFERENCES deals(id) ON DELETE SET NULL,
       created_at TEXT NOT NULL,
-      updated_at TEXT NOT NULL
+      updated_at TEXT NOT NULL,
+      deleted_at TEXT,
+      deleted_by_id INTEGER REFERENCES employees(id) ON DELETE SET NULL
     );
 
     CREATE TABLE IF NOT EXISTS lead_assignment_history (
@@ -250,6 +254,18 @@ function migrateSchema(db) {
   }
   if (!hasColumn(db, 'leads', 'assigned_at')) {
     db.exec('ALTER TABLE leads ADD COLUMN assigned_at TEXT;');
+  }
+  if (!hasColumn(db, 'leads', 'deleted_at')) {
+    db.exec('ALTER TABLE leads ADD COLUMN deleted_at TEXT;');
+  }
+  if (!hasColumn(db, 'leads', 'deleted_by_id')) {
+    db.exec('ALTER TABLE leads ADD COLUMN deleted_by_id INTEGER REFERENCES employees(id) ON DELETE SET NULL;');
+  }
+  if (!hasColumn(db, 'clients', 'deleted_at')) {
+    db.exec('ALTER TABLE clients ADD COLUMN deleted_at TEXT;');
+  }
+  if (!hasColumn(db, 'clients', 'deleted_by_id')) {
+    db.exec('ALTER TABLE clients ADD COLUMN deleted_by_id INTEGER REFERENCES employees(id) ON DELETE SET NULL;');
   }
 }
 
