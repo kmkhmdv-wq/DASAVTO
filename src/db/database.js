@@ -287,6 +287,7 @@ function seedIfEmpty(db) {
     insertInt.run('website', 'Форма заявок сайта DAS AVTO.KZ', JSON.stringify({
       api_key_enc: '', auto_assign_round_robin: true, allow_public_form: true
     }), '/api/public/website-lead', now);
+    db.prepare("UPDATE integrations SET is_enabled = 1 WHERE provider = 'website'").run();
   }
 
   // Only bootstrap a single administrator account if database has no employees at all
