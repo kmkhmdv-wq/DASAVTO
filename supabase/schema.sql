@@ -16,20 +16,9 @@ CREATE TABLE IF NOT EXISTS public.website_leads (
 
 ALTER TABLE public.website_leads ENABLE ROW LEVEL SECURITY;
 
--- Разрешаем вставку заявок с публичной формы (anon) и чтение/управление для service_role
-DO $$
-BEGIN
-  IF NOT EXISTS (
-    SELECT 1 FROM pg_policies
-    WHERE schemaname = 'public' AND tablename = 'website_leads' AND policyname = 'Allow public insert website_leads'
-  ) THEN
-    CREATE POLICY "Allow public insert website_leads"
-      ON public.website_leads
-      FOR INSERT
-      TO anon, authenticated
-      WITH CHECK (true);
-  END IF;
-END $$;
+-- Прямой анонимный доступ и анонимная вставка отключены.
+-- Все операции выполняются только через серверный API по ключу SUPABASE_SERVICE_ROLE_KEY.
+DROP POLICY IF EXISTS "Allow public insert website_leads" ON public.website_leads;
 
 -- Справочник ролей (расширяемая ролевая модель)
 CREATE TABLE IF NOT EXISTS public.roles (

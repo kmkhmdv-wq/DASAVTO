@@ -295,8 +295,11 @@ function seedIfEmpty(db) {
   if (countRow.cnt > 0) return;
 
   const adminEmail = (process.env.ADMIN_EMAIL || 'admin@dasavto.kz').trim().toLowerCase();
-  const adminPassword = process.env.ADMIN_PASSWORD || 'Admin123!';
-  const adminName = process.env.ADMIN_NAME || 'Администратор';
+  const adminPassword = (process.env.ADMIN_PASSWORD || '').trim();
+  const adminName = (process.env.ADMIN_NAME || 'Администратор').trim();
+  if (!adminPassword) {
+    throw new Error('Отсутствует обязательная переменная окружения ADMIN_PASSWORD для создания первого администратора');
+  }
 
   const adminId = db.prepare(`
     INSERT INTO employees (uuid, name, email, phone, position, department, supervisor_id, role, password_hash, is_active, can_view_unassigned, can_merge_duplicates, can_export, created_at)

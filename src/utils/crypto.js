@@ -1,6 +1,9 @@
 const crypto = require('node:crypto');
 
-const SECRET_SEED = process.env.CRM_SECRET || 'dasavto-astana-akmeshit-15a-crm-secret-key-2026';
+const SECRET_SEED = (process.env.CRM_SECRET || '').trim();
+if (!SECRET_SEED) {
+  throw new Error('Отсутствует обязательная переменная окружения CRM_SECRET');
+}
 const ENC_KEY = crypto.createHash('sha256').update(SECRET_SEED).digest();
 
 /**

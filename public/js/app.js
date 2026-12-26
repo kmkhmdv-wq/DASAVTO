@@ -434,47 +434,19 @@ function renderLogin() {
           <form id="login-form">
             <div class="field">
               <label for="login-email">Email</label>
-              <input id="login-email" name="email" type="email" class="input" required placeholder="admin@dasavto.kz">
+              <input id="login-email" name="email" type="email" class="input" required autocomplete="username" placeholder="name@dasavto.kz">
             </div>
             <div class="field">
               <label for="login-pass">Пароль</label>
-              <input id="login-pass" name="password" type="password" class="input" required placeholder="••••••••">
+              <input id="login-pass" name="password" type="password" class="input" required autocomplete="current-password" placeholder="••••••••">
             </div>
             <div id="login-error" style="color: #FFFFFF; font-size: 13px; margin-bottom: 12px;" class="hidden"></div>
             <button type="submit" class="btn btn-primary" style="width: 100%; padding: 11px;">Войти в систему</button>
           </form>
-
-          <div class="demo-accounts">
-            <div class="eyebrow">Быстрый выбор роли для проверки</div>
-            <div class="demo-chip-list">
-              <button type="button" class="demo-chip" data-fill-email="admin@dasavto.kz" data-fill-pass="Admin123!">
-                <div><strong>Ерлан Сериков</strong><div style="font-size: 11px; color: var(--text-muted);">admin@dasavto.kz</div></div>
-                <span class="pill pill-solid">Администратор</span>
-              </button>
-              <button type="button" class="demo-chip" data-fill-email="head@dasavto.kz" data-fill-pass="Head123!">
-                <div><strong>Данияр Кенжебаев</strong><div style="font-size: 11px; color: var(--text-muted);">head@dasavto.kz</div></div>
-                <span class="pill">Руководитель</span>
-              </button>
-              <button type="button" class="demo-chip" data-fill-email="adilet@dasavto.kz" data-fill-pass="Manager123!">
-                <div><strong>Адилет Нурланов</strong><div style="font-size: 11px; color: var(--text-muted);">adilet@dasavto.kz</div></div>
-                <span class="pill">Менеджер</span>
-              </button>
-            </div>
-            <div style="margin-top: 16px; text-align: center;">
-              <a href="/apply" class="link-btn" style="font-size: 12px;">Открыть публичную форму заявки сайта</a>
-            </div>
-          </div>
         </div>
       </section>
     </div>
   `;
-
-  document.querySelectorAll('[data-fill-email]').forEach((btn) => {
-    btn.addEventListener('click', () => {
-      document.getElementById('login-email').value = btn.dataset.fillEmail;
-      document.getElementById('login-pass').value = btn.dataset.fillPass;
-    });
-  });
 
   document.getElementById('login-form').addEventListener('submit', async (e) => {
     e.preventDefault();
