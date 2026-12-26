@@ -9,7 +9,7 @@ const {
   normalizePhone,
   verifyMetaSignature
 } = require('../utils/crypto');
-const { SESSION_COOKIE, getAuthenticatedUser, canAccessManagerEntity } = require('../middleware/auth');
+const { SESSION_COOKIE, resolveAuthenticatedUser, canAccessManagerEntity } = require('../middleware/auth');
 const { nowLocalIso, ingestInboundLead, mergeLeadIntoClient, convertLeadToDeal } = require('../services/leadIngestion');
 const { saveWebsiteLeadToSupabase, listWebsiteLeadsFromSupabase } = require('../services/supabase');
 const { sendTelegramLeadNotification } = require('../services/telegram');
@@ -306,7 +306,7 @@ function createApiHandler(db) {
       }
 
       // --- AUTHENTICATED ROUTES ---
-      const user = getAuthenticatedUser(req, db);
+      const user = await resolveAuthenticatedUser(req, db);
       if (!user) {
         return sendJson(res, 401, { error: 'Требуется авторизация' });
       }
