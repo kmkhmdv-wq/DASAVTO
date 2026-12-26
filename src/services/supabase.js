@@ -5,9 +5,56 @@
 
 function getSupabaseConfig() {
   const url = (process.env.SUPABASE_URL || '').trim().replace(/\/+$/, '');
-  const key = (process.env.SUPABASE_SERVICE_ROLE_KEY || process.env.SUPABASE_ANON_KEY || '').trim();
+  const key = (process.env.SUPABASE_SERVICE_ROLE_KEY || '').trim();
   if (!url || !key) return null;
   return { url, key };
+}
+
+function sbHeaders(key, prefer) {
+  const headers = {
+    apikey: key,
+    Authorization: `Bearer ${key}`,
+    'Content-Type': 'application/json'
+  };
+  if (prefer) headers.Prefer = prefer;
+  return headers;
+}
+
+async function sbRequest(table, { method = 'GET', query = '', body = null, prefer = '' } = {}) {
+  const cfg = getSupabaseConfig();
+  if (!cfg) throw new Error('Supabase не настроен (SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY)');
+  const qs = query ? (query.startsWith('?') ? query : `?${query}`) : '';
+  const res = await fetch(`${cfg.url}/rest/v1/${table}${qs}`, {
+    method,
+    headers: sbHeaders(cfg.key, prefer),
+    body: body !== null ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(10000)
+  });
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`Supabase ${method} ${table} failed (${res.status}): ${errText}`);
+  }
+  const text = await res.text();
+  return text ? JSON.parse(text) : null;
+}
+
+async function sbSelect(table, query = 'select=*') {
+  const rows = await sbRequest(table, { method: 'GET', query });
+  return Array.isArray(rows) ? rows : [];
+}
+
+async function sbInsert(table, payload) {
+  const rows = await sbRequest(table, { method: 'POST', body: payload, prefer: 'return=representation' });
+  return Array.isArray(rows) ? rows[0] : rows;
+}
+
+async function sbUpdate(table, query, patch) {
+  const rows = await sbRequest(table, { method: 'PATCH', query, body: patch, prefer: 'return=representation' });
+  return Array.isArray(rows) ? rows : [];
+}
+
+async function sbDelete(table, query) {
+  return sbRequest(table, { method: 'DELETE', query });
 }
 
 async function saveWebsiteLeadToSupabase(payload) {
@@ -65,6 +112,11 @@ async function listWebsiteLeadsFromSupabase(limit = 50) {
 
 module.exports = {
   getSupabaseConfig,
+  sbRequest,
+  sbSelect,
+  sbInsert,
+  sbUpdate,
+  sbDelete,
   saveWebsiteLeadToSupabase,
   listWebsiteLeadsFromSupabase
 };

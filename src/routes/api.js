@@ -108,12 +108,31 @@ function createApiHandler(db) {
         if (integration && !integration.is_enabled) {
           return sendJson(res, 503, { error: 'Интеграция формы сайта временно отключена администратором' });
         }
+        const clientIp = (req.headers['x-forwarded-for'] || req.socket?.remoteAddress || 'unknown').toString().split(',')[0].trim();
+        if (!globalThis.__leadRateLimit) globalThis.__leadRateLimit = new Map();
+        const nowMs = Date.now();
+        const windowMs = 10 * 60 * 1000;
+        const recent = (globalThis.__leadRateLimit.get(clientIp) || []).filter((ts) => nowMs - ts < windowMs);
+        if (recent.length >= 5) {
+          return sendJson(res, 429, { error: 'Слишком много заявок с вашего адреса. Попробуйте позже.' });
+        }
+        recent.push(nowMs);
+        globalThis.__leadRateLimit.set(clientIp, recent);
+
         const { body } = await readJsonBody(req);
+        if (body.website_url && String(body.website_url).trim() !== '') {
+          return sendJson(res, 200, { ok: true, message: 'Заявка принята.' });
+        }
         if (!body.contact_name && !body.name) {
           return sendJson(res, 400, { error: 'Укажите имя клиента' });
         }
-        if (!body.phone) {
-          return sendJson(res, 400, { error: 'Укажите номер телефона' });
+        const phoneDigits = normalizePhone(body.phone || '');
+        if (!body.phone || phoneDigits.length < 10) {
+          return sendJson(res, 400, { error: 'Укажите корректный номер телефона (не менее 10 цифр)' });
+        }
+        const hasConsent = body.consent === true || body.consent === 'true' || body.consent === 'on' || body.consent === 1 || body.consent === '1';
+        if (!hasConsent) {
+          return sendJson(res, 400, { error: 'Необходимо согласие на обработку персональных данных' });
         }
 
         let cfg = {};
